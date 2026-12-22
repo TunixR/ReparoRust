@@ -13,7 +13,9 @@ repo is archived.
   this port, each with its reasons. Its spec, "Spec: Rust backend", is filed in home, and its
   tickets in this repo.
 - **Requirements**: the SRS in [ReparoSpecs](https://github.com/TunixR/ReparoSpecs) (private). Its
-  Backend requirements are what parity means. Tests name the test case (`TC-nnn`) they perform.
+  Backend requirements are what parity means. Tests are written from its test cases, but code never
+  refers to them: no `FR-nnn` or `TC-nnn` in tests, names or comments. The SRS's `Evidence` field
+  names the tests instead.
 - **Vocabulary**: home's `GLOSSARY.md`. Use its terms in code, issues and docs.
 - **The robot contract**: the "Robot protocol" section of
   [`Reparo`'s `ARCHITECTURE.md`](https://github.com/TunixR/Reparo/blob/develop/ARCHITECTURE.md)
