@@ -48,7 +48,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Robot {
             .headers
             .get("x-robot-key")
             .and_then(|value| value.to_str().ok())
-            .ok_or_else(forbidden)?;
+            .ok_or_else(|| StatusCode::FORBIDDEN.into_response())?;
         let found = RobotKey::first_where(
             RobotKey::digest.eq(digest(presented)) & RobotKey::enabled.eq(true),
         )
@@ -57,10 +57,8 @@ impl<S: Send + Sync> FromRequestParts<S> for Robot {
             laravel::report(error);
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         })?;
-        found.map(Robot).ok_or_else(forbidden)
+        found
+            .map(Robot)
+            .ok_or_else(|| StatusCode::FORBIDDEN.into_response())
     }
-}
-
-fn forbidden() -> Response {
-    StatusCode::FORBIDDEN.into_response()
 }

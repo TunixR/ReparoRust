@@ -28,7 +28,7 @@ async fn serve(mut socket: WebSocket, robot_key: RobotKey) {
     let taken = match first {
         Message::Text(text) => hand_over::take(&robot_key, text.as_str()).await,
         _ => Err(Refusal::InvalidPayload(
-            "The Recovery payload must come in a text frame".into(),
+            "The Recovery payload must be JSON in a text frame".into(),
         )),
     };
     let (message, close_code, reason) = match taken {

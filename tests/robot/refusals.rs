@@ -192,8 +192,9 @@ async fn a_recovery_action_whose_name_the_backend_cant_offer_is_refused(app: App
         (
             vec![definition("press key", any())],
             "`press key`",
-            "letters, digits",
+            "only letters, numbers",
         ),
+        (vec![definition("", any())], "``", "1 to 64"),
         (
             vec![definition(&long_name, any())],
             long_name.as_str(),
@@ -214,43 +215,43 @@ async fn a_recovery_action_whose_inputs_providers_dont_accept_is_refused(app: Ap
     let schemas = [
         (
             json!({"type": "object", "properties": {}}),
-            "`additionalProperties` to false",
+            r#"input_schema: "additionalProperties" is a required property"#,
+        ),
+        (
+            json!({"type": "object", "properties": {}, "additionalProperties": true}),
+            "input_schema/additionalProperties: false was expected",
         ),
         (
             closed(json!({"text": {"$ref": "#/defs/text"}})),
-            "properties.text must state one `type`",
+            r#"properties/text: "type" is a required property"#,
         ),
         (
             closed(json!({"text": {"type": "string", "anyOf": [{"type": "string"}]}})),
-            "uses `anyOf`",
+            "properties/text: Additional properties are not allowed ('anyOf'",
         ),
         (
             closed(json!({"text": {"type": ["string", "null"]}})),
-            "one `type` of its own",
+            r#"properties/text/type: ["string","null"] is not one of"#,
         ),
         (
             closed(json!({"options": {"type": "array"}})),
-            "properties.options must have `items`",
+            r#"properties/options: "items" is a required property"#,
         ),
         (
             closed(json!({"to": {"type": "object", "properties": {"x": {"type": "integer"}}}})),
-            "properties.to must set `additionalProperties` to false",
+            r#"properties/to: "additionalProperties" is a required property"#,
         ),
         (
             closed(json!({"at": {"type": "object", "format": "point", "properties": {}}})),
-            "uses `properties`",
+            "properties/at: Additional properties are not allowed ('properties'",
         ),
         (
             closed(json!({"at": {"type": "string", "format": "point"}})),
-            "uses `format`",
+            "properties/at: Additional properties are not allowed ('format'",
         ),
         (
             closed(json!({"way": {"type": "string", "enum": []}})),
-            "at least one value",
-        ),
-        (
-            json!({"type": "object", "properties": {}, "required": ["way"], "additionalProperties": false}),
-            "`way`, which isn't a property",
+            "properties/way/enum: [] has less than 1 item",
         ),
     ];
     let cases = schemas
