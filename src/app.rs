@@ -7,6 +7,6 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_migrations(migrations())
         .with_routing(|routing, _| {
-            routing.health("/up");
+            routing.routes(crate::recovery::routes).health("/up");
         })
 }

@@ -1,2 +1,3 @@
 mod accounts;
-mod robot_keys;
+mod robot_key_command;
+pub mod robot_keys;

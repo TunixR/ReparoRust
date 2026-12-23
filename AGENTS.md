@@ -37,10 +37,11 @@ cargo run -- migrate
 # Run
 cargo run                      # serves on http://127.0.0.1:8000; /up answers 200
 cargo run -- list              # every console command
+cargo run -- robot-key:add <name> <description>   # a Robot key, printed once
 
 # Test
 cargo test                     # needs Postgres running
-cargo test --test health       # one file
+cargo test --test robot        # one test target: tests/robot/ plays the Robot on a real port
 
 # Check
 pre-commit run --all-files     # everything CI checks, except the tests
