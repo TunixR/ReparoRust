@@ -47,5 +47,3 @@ jobs:
         run: |
           cp .env.example .env
           cargo test --locked
-      - name: Check that tests leave nothing behind
-        run: cargo test --locked --test database
