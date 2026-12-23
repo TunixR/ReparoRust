@@ -11,11 +11,9 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
-# This repo has no licence, and is never published to a registry.
 private = { ignore = true }
 
 [bans]
-# Only our dependencies can settle which versions they share.
 multiple-versions = "allow"
 
 [sources]

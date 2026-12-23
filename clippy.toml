@@ -1,4 +1,3 @@
-# Clippy's default is 0, which turns the lint off.
 excessive-nesting-threshold = 5
 
 disallowed-methods = [

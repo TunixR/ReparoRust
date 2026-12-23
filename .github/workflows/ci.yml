@@ -13,7 +13,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The pre-commit hooks, so CI enforces what they check locally (.pre-commit-config.yaml).
   checks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -48,6 +47,5 @@ jobs:
         run: |
           cp .env.example .env
           cargo test --locked
-      # The same databases again: it fails if the first run's transaction was not rolled back.
       - name: Check that tests leave nothing behind
         run: cargo test --locked --test database

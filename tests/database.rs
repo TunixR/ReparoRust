@@ -1,7 +1,6 @@
 use laravel::db;
 use laravel::testing::prelude::*;
 
-// The tables have fixed names, so this passes a second time only if the first run was rolled back.
 #[laravel::test]
 async fn a_row_that_points_at_nothing_is_refused(_app: Application) -> laravel::Result<()> {
     db::query!("CREATE TABLE example_parents (id bigint PRIMARY KEY)")

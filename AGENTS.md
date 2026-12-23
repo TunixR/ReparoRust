@@ -50,9 +50,8 @@ The first run of the hooks builds `cargo-deny` and `cargo-machete`, which takes 
 
 ## Layout
 
-One crate, whose library is called `app`. `CONTRIBUTING.md` gives each area its paths, and the
-comment at the top of each module says what it is for. `src/app.rs` configures the app, and
-`src/testing.rs` is the same app for tests.
+One crate, whose library is called `app`. `CONTRIBUTING.md` gives each area its paths.
+`src/app.rs` configures the app, and `src/testing.rs` is the same app for tests.
 
 - **Laravel Rust is pinned at `=0.5.0`**, and upgrades are deliberate. Its API changes between minor
   versions, so read the docs of the pinned one, in
@@ -63,6 +62,8 @@ comment at the top of each module says what it is for. `src/app.rs` configures t
   context. `unsafe` is forbidden.
 
 ## Conventions
+
+Write no comments, in code or in configuration: say it with names, tests and commit messages.
 
 Commits, branches, issues, PRs and labels follow `CONTRIBUTING.md`. Read it before committing or
 filing an issue. Target branch: `develop`.

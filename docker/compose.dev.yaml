@@ -1,5 +1,3 @@
-# What the backend and its tests need on a development machine. CI starts this same file, so the
-# tests always run on the Postgres version pinned here.
 name: reparo-rust
 
 services:

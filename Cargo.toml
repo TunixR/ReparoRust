@@ -4,7 +4,6 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
-# Laravel and the tests import the library as `app`.
 [lib]
 name = "app"
 
@@ -18,7 +17,6 @@ unsafe_code = "forbid"
 excessive_nesting = "warn"
 too_many_lines = "warn"
 
-# Line tables keep panic locations while making builds faster and binaries smaller.
 [profile.dev]
 debug = "line-tables-only"
 
