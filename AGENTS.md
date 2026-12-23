@@ -22,12 +22,48 @@ repo is archived.
   and home's `GLOSSARY.md` are its only sources. Link to them, never copy them. This backend speaks
   contract version 4 ([home ADR 0006](https://github.com/TunixR/ReparoHome/blob/main/docs/adr/0006-bridges-define-their-recovery-actions.md)).
 
-## State
+## Commands
 
-Nothing is built yet. The first ticket lays out the app (Laravel Rust, pinned at `=0.2.0`), the CI
-and the pre-commit checks. Until then the repo holds its conventions, labels and skills.
+You need Rust (rustup installs the version `rust-toolchain.toml` pins), Docker and
+[pre-commit](https://pre-commit.com).
+
+```bash
+# Set up
+pre-commit install                                       # the checks, before each commit
+docker compose -f docker/compose.dev.yaml up -d --wait   # Postgres
+cp .env.example .env && cargo run -- key:generate
+cargo run -- migrate
+
+# Run
+cargo run                      # serves on http://127.0.0.1:8000; /up answers 200
+cargo run -- list              # every console command
+
+# Test
+cargo test                     # needs Postgres running
+cargo test --test health       # one file
+
+# Check
+pre-commit run --all-files     # everything CI checks, except the tests
+```
+
+The first run of the hooks builds `cargo-deny` and `cargo-machete`, which takes a few minutes.
+
+## Layout
+
+One crate, whose library is called `app`. `CONTRIBUTING.md` gives each area its paths.
+`src/app.rs` configures the app, and `src/testing.rs` is the same app for tests.
+
+- **Laravel Rust is pinned at `=0.5.0`**, and upgrades are deliberate. Its API changes between minor
+  versions, so read the docs of the pinned one, in
+  `~/.cargo/registry/src/*/laravel-rust-0.5.0/docs/`.
+- **Every test runs on Postgres**, in a transaction that is rolled back, on a copy of the database
+  that Laravel migrates. `docker/compose.dev.yaml` pins the Postgres version, for CI too.
+- **Start tasks with `laravel::task`.** Clippy refuses `tokio::spawn`, whose task has no Laravel
+  context. `unsafe` is forbidden.
 
 ## Conventions
+
+Write no comments, in code or in configuration: say it with names, tests and commit messages.
 
 Commits, branches, issues, PRs and labels follow `CONTRIBUTING.md`. Read it before committing or
 filing an issue. Target branch: `develop`.

@@ -26,26 +26,26 @@ both.
 ## Areas
 
 An area is both a commit scope and an `area:` label. Leave the scope out when a change is truly
-cross-cutting. The code these areas cover doesn't exist yet: when the first ticket lays out the
-crates and modules, it adds their paths here.
+cross-cutting, as one to `tests/` or to the files directly in `src/` often is. A path that doesn't
+exist yet is created by the first ticket that needs it.
 
-| Area / scope | Covers |
-| --- | --- |
-| `recovery` | the Recovery's lifecycle: the Robot WebSocket, its connection driver, the cancel signal |
-| `agents` | agents, graphs and the runner that walks them, prompts |
-| `gui-agent` | the GUI agent loop, grounding (coordinate spaces, image limits), Recovery actions |
-| `tools` | the tool registry, Strands tools and hooks |
-| `providers` | Models, Model providers and their prices |
-| `auth` | Users, Roles, sessions, Robot keys |
-| `traces` | Trace writes, screenshots in S3, downloads and deletes |
-| `observability` | OpenTelemetry, the `otel-agent`, SigNoz |
-| `db` | models and hand-written queries, migrations, the seeder |
-| `web` | Inertia pages and actions, routes, the Run outcome report endpoint |
-| `evals` | none here: evals run only on `Reparo`'s `python` branch; the label stays for its issues |
-| `docker` | the Compose stack and the image |
-| `ci` | `.github/`, the checks, these conventions |
-| `deps` | dependency bumps (`Cargo.toml`, `Cargo.lock`); labelled `dependencies` |
-| `skills` | the skills submodule (`.agents/reparo-skills`, from ReparoHome's `skills` branch), `.agents/skills` (its links and this repo's own skills) and the `.claude/skills` link; commit scope only, no label |
+| Area / scope | Covers | Paths |
+| --- | --- | --- |
+| `recovery` | the Recovery's lifecycle: the Robot WebSocket, its connection driver, the cancel signal | `src/recovery/` |
+| `agents` | agents, graphs and the runner that walks them, prompts | `src/agents/` |
+| `gui-agent` | the GUI agent loop, grounding (coordinate spaces, image limits), Recovery actions | `src/gui_agent/` |
+| `tools` | the tool registry, Strands tools and hooks | `src/tools/` |
+| `providers` | Models, Model providers and their prices | `src/providers/` |
+| `auth` | Users, Roles, sessions, Robot keys | `src/auth/` |
+| `traces` | Trace writes, screenshots in S3, downloads and deletes | `src/traces/` |
+| `observability` | OpenTelemetry, the `otel-agent`, SigNoz | `src/observability/`, `docker/observability/` |
+| `db` | models and hand-written queries, migrations, the seeder | `src/models/`, `database/`, `build.rs` |
+| `web` | Inertia pages and actions, routes, the Run outcome report endpoint | `src/http/`, `src/routes/`, `resources/` |
+| `evals` | none here: evals run only on `Reparo`'s `python` branch; the label stays for its issues | |
+| `docker` | the Compose stack and the image | `docker/` |
+| `ci` | `.github/`, the checks, these conventions | `.github/`, `.pre-commit-config.yaml`, `.jscpd.json`, `clippy.toml`, `deny.toml`, `rust-toolchain.toml` |
+| `deps` | dependency bumps (`Cargo.toml`, `Cargo.lock`); labelled `dependencies` | `Cargo.toml`, `Cargo.lock` |
+| `skills` | the skills submodule (`.agents/reparo-skills`, from ReparoHome's `skills` branch), `.agents/skills` (its links and this repo's own skills) and the `.claude/skills` link; commit scope only, no label | `.agents/`, `.claude/skills` |
 
 A new area goes into `.github/labels.yml` and the table above in the same PR.
 

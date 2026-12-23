@@ -1,0 +1,9 @@
+{
+  "path": ["."],
+  "format": ["rust"],
+  "ignore": ["**/target/**", "**/migrations/**", "**/tests/**"],
+  "ignorePattern": ["(?m)^(?:pub )?use [^;]*;"],
+  "similarity": 0.8,
+  "exitCode": 1,
+  "failOnEmpty": true
+}
