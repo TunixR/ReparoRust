@@ -1,0 +1,23 @@
+[graph]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+# This repo has no licence, and is never published to a registry.
+private = { ignore = true }
+
+[bans]
+# Only our dependencies can settle which versions they share.
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

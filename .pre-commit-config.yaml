@@ -1,0 +1,56 @@
+# `pre-commit install` installs both hook types below, and each tool the first time it runs.
+# CI runs the same hooks (.github/workflows/ci.yml).
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+
+repos:
+  - repo: local
+    hooks:
+      - id: rustfmt
+        name: rustfmt
+        entry: cargo fmt
+        language: system
+        pass_filenames: false
+        files: '(\.rs|^rust-toolchain\.toml)$'
+
+      - id: clippy
+        name: clippy (warnings are errors)
+        entry: cargo clippy --all-targets --locked -- -D warnings
+        language: system
+        pass_filenames: false
+        files: '(\.rs|^Cargo\.(toml|lock)|^clippy\.toml|^rust-toolchain\.toml)$'
+
+      - id: conventional-commit
+        name: conventional commit message
+        # Same vocabulary as PR titles and labels: CONTRIBUTING.md -> Commits.
+        entry: python .github/scripts/conventions.py check-commit
+        language: python
+        additional_dependencies: [pyyaml==6.0.3]
+        stages: [commit-msg]
+
+  - repo: https://github.com/EmbarkStudios/cargo-deny
+    rev: 0.22.3
+    hooks:
+      - id: cargo-deny
+        name: cargo-deny (vulnerabilities, licences, sources)
+        args: [--all-features, --locked, check]
+        files: '^(Cargo\.(toml|lock)|deny\.toml)$'
+
+  - repo: https://github.com/bnjbvr/cargo-machete
+    rev: v0.10.1
+    hooks:
+      - id: cargo-machete
+        name: cargo-machete (unused dependencies)
+        # Without the metadata it takes `laravel-rust` for unused, since its library is `laravel`.
+        args: [--with-metadata]
+        files: '(\.rs|^Cargo\.(toml|lock))$'
+        types_or: [file]
+
+  - repo: https://github.com/kucherenko/jscpd
+    rev: v5.4.4
+    hooks:
+      - id: jscpd
+        name: jscpd (duplicated code)
+        args: [--no-colors]
+        pass_filenames: false
+        files: '(\.rs|^\.jscpd\.json)$'
