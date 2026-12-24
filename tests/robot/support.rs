@@ -2,7 +2,9 @@ use std::net::SocketAddr;
 
 use futures_util::{SinkExt, StreamExt};
 use laravel::testing::prelude::*;
-use serde_json::Value;
+use serde_json::{Value, json};
+use strands::testing::MockTurn;
+use strands::types::{ContentBlock, ToolUseBlock};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{Error, Message};
@@ -14,18 +16,27 @@ pub struct Backend {
 
 pub async fn serve(app: &Application) -> Backend {
     app.boot().await.expect("the application boots");
+    let address = listen(app.clone().into_router()).await;
+    Backend { address }
+}
+
+pub async fn listen(router: axum::Router) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
     let address = listener.local_addr().expect("the port's address");
-    let router = app.clone().into_router();
     laravel::task::spawn(async move {
         axum::serve(
             listener,
             router.into_make_service_with_connect_info::<SocketAddr>(),
         )
         .await
-        .expect("the backend serves");
+        .expect("the server runs");
     });
-    Backend { address }
+    address
+}
+
+pub async fn hand_over(app: &Application, robot_key: &str, payload: &Value) -> Ending {
+    let backend = serve(app).await;
+    backend.open(robot_key).await.hand_over(payload).await
 }
 
 pub enum HandOver {
@@ -104,7 +115,7 @@ pub async fn add_robot_key(app: &Application, name: &str) -> String {
 }
 
 pub fn payload() -> Value {
-    serde_json::json!({
+    json!({
         "contract_version": 4,
         "process_name": "Pay supplier invoices",
         "platform": "Playwright",
@@ -158,7 +169,28 @@ pub fn payload() -> Value {
 }
 
 pub async fn make_recovery_graph() {
+    make_recovery_graph_of("Say what went wrong.", json!({}), None).await;
+}
+
+pub async fn make_recovery_graph_of(prompt: &str, inputs: Value, outputs: Option<Value>) {
     make_graph("UI Recovery", true, true).await;
+    let inputs = json!({"type": "object", "properties": inputs});
+    laravel::db::query!(
+        "WITH model AS ( \
+             INSERT INTO models (id, name, provider, address, updated_at) \
+             VALUES (uuidv7(), 'small-text', 'vllm', 'http://127.0.0.1:9/v1', '2026-12-01') RETURNING id \
+         ), agent AS ( \
+             INSERT INTO agents (id, name, description, prompt, inputs, outputs, model_id) \
+             SELECT uuidv7(), 'Recovery Inferer', 'Finds the failure', {prompt}, {inputs}, {outputs}, id \
+             FROM model RETURNING id \
+         ) \
+         INSERT INTO steps (id, graph_id, agent_id, name, is_first) \
+         SELECT uuidv7(), graphs.id, agent.id, 'infer', true FROM graphs, agent \
+         WHERE graphs.is_recovery_graph"
+    )
+    .statement()
+    .await
+    .expect("the graph's step is stored");
 }
 
 pub async fn make_graph(name: &str, enabled: bool, is_recovery_graph: bool) {
@@ -169,6 +201,23 @@ pub async fn make_graph(name: &str, enabled: bool, is_recovery_graph: bool) {
     .statement()
     .await
     .expect("the graph is stored");
+}
+
+pub fn failure_report() -> Value {
+    json!({
+        "type": "object",
+        "description": "What went wrong",
+        "properties": {"failure": {"type": "string"}},
+        "required": ["failure"]
+    })
+}
+
+pub fn report(outputs: Value) -> MockTurn {
+    MockTurn::content(vec![ContentBlock::ToolUse(ToolUseBlock::new(
+        "strands_structured_output",
+        "report-1",
+        outputs,
+    ))])
 }
 
 pub async fn recoveries() -> i64 {

@@ -1,12 +1,15 @@
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use laravel::context::Context;
+use laravel::model::update;
 use laravel::routing::Router;
+use laravel::task;
 use serde_json::{Value, json};
 
 use super::hand_over::{self, Refusal};
+use crate::agents::graph_runner;
 use crate::auth::robot_keys::Robot;
-use crate::models::{Recovery, RobotKey};
+use crate::models::{Graph, Recovery, RobotKey};
 
 const NORMAL_CLOSURE: u16 = 1000;
 const UNSUPPORTED_DATA: u16 = 1003;
@@ -31,24 +34,43 @@ async fn serve(mut socket: WebSocket, robot_key: RobotKey) {
             "The Recovery payload must be JSON in a text frame".into(),
         )),
     };
-    let (message, close_code, reason) = match taken {
-        Ok(recovery) => (done(&recovery), NORMAL_CLOSURE, ""),
-        Err(refusal) => {
-            let (code, content, close_code) = error(refusal);
-            (
-                json!({"type": "error", "code": code, "content": content}),
-                close_code,
-                code,
-            )
+    match taken {
+        Ok((recovery, graph)) => {
+            if let Err(error) = task::background(recover(socket, recovery, graph)) {
+                laravel::report(error);
+            }
         }
-    };
+        Err(refusal) => end_with_error(socket, refusal).await,
+    }
+}
+
+async fn recover(socket: WebSocket, mut recovery: Recovery, graph: Graph) -> laravel::Result<()> {
+    let ran = graph_runner::run(&graph, &recovery).await;
+    let claimed = update!(recovery {
+        claimed_success: Some(false),
+    })
+    .await;
+    match ran.and(claimed) {
+        Ok(()) => end(socket, &done(&recovery), NORMAL_CLOSURE, "").await,
+        Err(error) => end_with_error(socket, Refusal::internal(error)).await,
+    }
+    Ok(())
+}
+
+async fn end_with_error(socket: WebSocket, refusal: Refusal) {
+    let (code, content, close_code) = error(refusal);
+    let message = json!({"type": "error", "code": code, "content": content});
+    end(socket, &message, close_code, code).await;
+}
+
+async fn end(mut socket: WebSocket, message: &Value, code: u16, reason: &'static str) {
     if socket
         .send(Message::text(message.to_string()))
         .await
         .is_ok()
     {
         let frame = CloseFrame {
-            code: close_code,
+            code,
             reason: reason.into(),
         };
         let _ = socket.send(Message::Close(Some(frame))).await;
@@ -92,7 +114,7 @@ fn error(refusal: Refusal) -> (&'static str, String, u16) {
         ),
         Refusal::Internal => (
             "INTERNAL_ERROR",
-            "Reparo failed to take the run".into(),
+            "Reparo failed to recover the run".into(),
             INTERNAL_ERROR,
         ),
     }

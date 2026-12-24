@@ -1,0 +1,31 @@
+use laravel::crypt::Encrypted;
+use laravel::model::model;
+use laravel::numeric::Decimal;
+use laravel::prelude::*;
+use laravel::str::Uuid;
+use laravel::time::Timestamp;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    OpenRouter,
+    OpenAi,
+    Vllm,
+    #[serde(rename = "openai_compatible")]
+    OpenAiCompatible,
+}
+
+#[model(table = "models")]
+pub struct LanguageModel {
+    pub id: Uuid,
+    pub name: String,
+    pub provider: Provider,
+    pub address: String,
+    #[serde(skip)]
+    pub api_key: Option<Encrypted<String>>,
+    pub input_price: Option<Decimal>,
+    pub output_price: Option<Decimal>,
+    pub created_at: Option<Timestamp>,
+    pub updated_at: Option<Timestamp>,
+}

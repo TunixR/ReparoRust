@@ -1,2 +1,2 @@
 mod exports;
-mod recorder;
+pub mod recorder;
