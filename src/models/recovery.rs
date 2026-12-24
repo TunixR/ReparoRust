@@ -4,7 +4,7 @@ use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::gui_agent::action_definitions::RecoveryActionDefinition;
 use crate::recovery::payload::UiLogEntry;
@@ -45,4 +45,34 @@ pub struct Recovery {
     pub run_outcome: RunOutcome,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+}
+
+impl Recovery {
+    pub fn inputs(&self) -> Value {
+        json!({
+            "process_name": self.process_name,
+            "platform": self.platform,
+            "os": self.os,
+            "variables": self.variables,
+            "ui_log": self.ui_log,
+            "errored_act": self.errored_act(),
+            "model": self.process_model,
+        })
+    }
+
+    fn errored_act(&self) -> Value {
+        json!({
+            "case_id": self.errored_case_id,
+            "activity_id": self.errored_activity_id,
+            "activity_name": self.errored_activity_name,
+            "event_id": self.errored_event_id,
+            "event_name": self.errored_event_name,
+            "task_id": self.errored_task_id,
+            "action_type": self.errored_action_type,
+            "application": self.errored_application,
+            "input": self.errored_input,
+            "error_code": self.errored_error_code,
+            "error_description": self.errored_error_description,
+        })
+    }
 }

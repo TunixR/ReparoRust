@@ -1,6 +1,8 @@
-use laravel::model::model;
+use laravel::model::{HasMany, Relation, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+
+use super::{Agent, Step};
 
 #[model]
 pub struct Graph {
@@ -14,15 +16,18 @@ pub struct Graph {
     pub max_steps: Option<i32>,
     pub run_timeout_seconds: Option<f64>,
     pub step_timeout_seconds: Option<f64>,
+    #[has_many]
+    pub steps: HasMany<Step>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }
 
 impl Graph {
-    pub async fn recovery_graph_is_enabled() -> laravel::Result<bool> {
+    pub async fn enabled_recovery_graph() -> laravel::Result<Option<Self>> {
         Self::query()
             .filter(Self::is_recovery_graph.eq(true) & Self::enabled.eq(true))
-            .exists()
+            .with(Self::steps.with(Step::agent.with(Agent::model)))
+            .first()
             .await
     }
 }

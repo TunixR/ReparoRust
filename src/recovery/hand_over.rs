@@ -13,13 +13,13 @@ pub enum Refusal {
 }
 
 impl Refusal {
-    fn internal(error: laravel::Error) -> Self {
+    pub fn internal(error: laravel::Error) -> Self {
         laravel::report(error);
         Self::Internal
     }
 }
 
-pub async fn take(robot_key: &RobotKey, frame: &str) -> Result<Recovery, Refusal> {
+pub async fn take(robot_key: &RobotKey, frame: &str) -> Result<(Recovery, Graph), Refusal> {
     let data: Value = serde_json::from_str(frame).map_err(|error| {
         Refusal::InvalidPayload(format!("The Recovery payload is not JSON: {error}"))
     })?;
@@ -33,13 +33,14 @@ pub async fn take(robot_key: &RobotKey, frame: &str) -> Result<Recovery, Refusal
         })
     })?;
     action_definitions::check(&payload.recovery_actions).map_err(Refusal::InvalidPayload)?;
-    if !Graph::recovery_graph_is_enabled()
+    let graph = Graph::enabled_recovery_graph()
         .await
         .map_err(Refusal::internal)?
-    {
-        return Err(Refusal::NoRecoveryGraph);
-    }
-    record(robot_key, payload).await.map_err(Refusal::internal)
+        .ok_or(Refusal::NoRecoveryGraph)?;
+    let recovery = record(robot_key, payload)
+        .await
+        .map_err(Refusal::internal)?;
+    Ok((recovery, graph))
 }
 
 fn check_contract_version(data: &Value) -> Result<(), Refusal> {
@@ -76,7 +77,6 @@ async fn record(robot_key: &RobotKey, payload: RecoveryPayload) -> laravel::Resu
         process_model: payload.model,
         recovery_actions: payload.recovery_actions,
         recovery_task: payload.recovery_task,
-        claimed_success: Some(false),
     })
     .await
 }

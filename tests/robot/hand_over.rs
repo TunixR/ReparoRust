@@ -1,6 +1,8 @@
+use app::testing::use_model;
 use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
+use strands::testing::MockModel;
 
 use crate::support;
 
@@ -10,6 +12,7 @@ async fn an_accepted_run_is_recorded_as_its_robot_handed_it_over(
 ) -> laravel::Result<()> {
     let key = support::add_robot_key(&app, "invoices").await;
     support::make_recovery_graph().await;
+    use_model(&app, MockModel::from_turns(["The Pay button is gone."]));
     let backend = support::serve(&app).await;
 
     let ending = backend
@@ -93,6 +96,7 @@ async fn an_accepted_run_is_recorded_as_its_robot_handed_it_over(
 async fn a_run_without_a_recovery_task_is_accepted(app: Application) -> laravel::Result<()> {
     let key = support::add_robot_key(&app, "invoices").await;
     support::make_recovery_graph().await;
+    use_model(&app, MockModel::from_turns(["The Pay button is gone."]));
     let mut payload = support::payload();
     payload.as_object_mut().unwrap().remove("recovery_task");
 
@@ -115,6 +119,7 @@ async fn a_run_without_a_recovery_task_is_accepted(app: Application) -> laravel:
 async fn recovery_actions_using_every_shape_the_contract_allows_are_accepted(app: Application) {
     let key = support::add_robot_key(&app, "invoices").await;
     support::make_recovery_graph().await;
+    use_model(&app, MockModel::from_turns(["The Pay button is gone."]));
     let mut payload = support::payload();
     payload["recovery_actions"] = json!([
         {"name": "a".repeat(64), "description": "Longest name.", "input_schema": {

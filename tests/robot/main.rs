@@ -1,4 +1,9 @@
+mod agents;
+mod context;
 mod hand_over;
+mod models;
+mod provider;
 mod refusals;
 mod robot_keys;
 mod support;
+mod traces;

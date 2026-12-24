@@ -1,3 +1,3 @@
 mod behaviours;
-mod graph_runner;
+pub mod graph_runner;
 mod rules;
