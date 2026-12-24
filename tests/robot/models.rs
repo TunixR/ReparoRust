@@ -18,15 +18,20 @@ async fn a_model_keeps_its_client_until_it_changes(app: Application) -> laravel:
     let first = recover(&backend, &key, &mut provider).await;
     let second = recover(&backend, &key, &mut provider).await;
     let secret = crypt::encrypt_string("sk-1")?;
-    db::query!("UPDATE models SET name = 'large-text', api_key = {secret}, updated_at = now()")
-        .statement()
-        .await?;
+    db::query!(
+        "UPDATE models SET name = 'large-text', reasoning_effort = 'high', api_key = {secret}, \
+         updated_at = now()"
+    )
+    .statement()
+    .await?;
     let third = recover(&backend, &key, &mut provider).await;
 
     assert_eq!(first.body["model"], "small-text");
+    assert_eq!(first.body.get("reasoning_effort"), None);
     assert_eq!(first.authorization, "Bearer no-key");
     assert_eq!(second.connection, first.connection);
     assert_eq!(third.body["model"], "large-text");
+    assert_eq!(third.body["reasoning_effort"], "high");
     assert_eq!(third.authorization, "Bearer sk-1");
     Ok(())
 }

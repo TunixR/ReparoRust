@@ -22,6 +22,7 @@ pub struct LanguageModel {
     pub name: String,
     pub provider: Provider,
     pub address: String,
+    pub reasoning_effort: Option<String>,
     #[serde(skip)]
     pub api_key: Option<Encrypted<String>>,
     pub input_price: Option<Decimal>,

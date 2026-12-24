@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use laravel::container::singleton;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+use serde_json::json;
 use strands::models::Model;
 use strands::models::openai::{OpenAIApi, OpenAIClientConfig, OpenAIModel};
 
@@ -48,6 +49,7 @@ fn connect(model: &LanguageModel) -> laravel::Result<OpenAIModel> {
         .api(OpenAIApi::Chat)
         .model_id(&model.name)
         .api_key(key)
+        .params(json!({"reasoning_effort": model.reasoning_effort}))
         .client_config(
             OpenAIClientConfig::builder()
                 .base_url(&model.address)
