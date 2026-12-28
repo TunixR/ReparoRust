@@ -2,7 +2,7 @@ use laravel::model::{HasMany, Relation, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use super::{Agent, Step};
+use super::{Agent, Step, Transition};
 
 #[model]
 pub struct Graph {
@@ -26,7 +26,19 @@ impl Graph {
     pub async fn enabled_recovery_graph() -> laravel::Result<Option<Self>> {
         Self::query()
             .filter(Self::is_recovery_graph.eq(true) & Self::enabled.eq(true))
-            .with(Self::steps.with(Step::agent.with(Agent::model)))
+            .with(
+                Self::steps
+                    .with(Step::agent.with(Agent::model))
+                    .with(Step::transitions.query(|query| query.order_by(Transition::priority))),
+            )
+            .first()
+            .await
+    }
+
+    pub async fn disabled_agent(&self) -> laravel::Result<Option<Agent>> {
+        let agents = self.steps.iter().map(|step| step.agent_id);
+        Agent::query()
+            .filter(Agent::id.is_in(agents) & Agent::enabled.eq(false))
             .first()
             .await
     }

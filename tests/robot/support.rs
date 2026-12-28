@@ -193,6 +193,39 @@ pub async fn make_recovery_graph_of(prompt: &str, inputs: Value, outputs: Option
     .expect("the graph's step is stored");
 }
 
+pub async fn add_step(name: &str, inputs: Value, input_map: Value, outputs: Option<Value>) {
+    let agent = format!("{name} agent");
+    let prompt = format!("Do {name}.");
+    let inputs = json!({
+        "type": "object",
+        "properties": inputs,
+        "required": inputs.as_object().expect("inputs by name").keys().collect::<Vec<_>>()
+    });
+    laravel::db::query!(
+        "WITH agent AS ( \
+             INSERT INTO agents (id, name, description, prompt, inputs, outputs, model_id) \
+             SELECT uuidv7(), {agent}, 'Takes a step', {prompt}, {inputs}, {outputs}, id \
+             FROM models RETURNING id \
+         ) \
+         INSERT INTO steps (id, graph_id, agent_id, name, input_map) \
+         SELECT uuidv7(), graphs.id, agent.id, {name}, {input_map} FROM graphs, agent"
+    )
+    .statement()
+    .await
+    .expect("the step is stored");
+}
+
+pub async fn add_transition(source: &str, target: &str, priority: i32, condition: Option<Value>) {
+    laravel::db::query!(
+        "INSERT INTO transitions (id, source_step_id, target_step_id, priority, condition) \
+         SELECT uuidv7(), source.id, target.id, {priority}, {condition} \
+         FROM steps source, steps target WHERE source.name = {source} AND target.name = {target}"
+    )
+    .statement()
+    .await
+    .expect("the transition is stored");
+}
+
 pub async fn make_graph(name: &str, enabled: bool, is_recovery_graph: bool) {
     laravel::db::query!(
         "INSERT INTO graphs (id, name, description, enabled, is_recovery_graph) \
