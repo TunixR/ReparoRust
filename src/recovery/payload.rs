@@ -1,5 +1,6 @@
 use laravel::db;
 use laravel::time::{Timestamp, civil};
+use schemars::JsonSchema;
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -55,7 +56,7 @@ macro_rules! event {
 }
 
 event! {
-    #[derive(Clone, Debug, Deserialize, Serialize, db::Json)]
+    #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, db::Json)]
     pub struct UiLogEntry {
         #[serde(deserialize_with = "Option::deserialize")]
         pub ui_element_target: Option<String>,
@@ -70,7 +71,7 @@ event! {
 }
 
 event! {
-    #[derive(Debug, Deserialize)]
+    #[derive(Debug, Deserialize, Serialize, JsonSchema)]
     pub struct ErroredAct {
         pub error_code: String,
         pub error_description: String,

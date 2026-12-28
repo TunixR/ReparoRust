@@ -3632,6 +3632,7 @@ dependencies = [
  "hex",
  "jsonschema 0.67.0",
  "laravel-rust",
+ "schemars",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -3639,6 +3640,8 @@ dependencies = [
  "strands",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

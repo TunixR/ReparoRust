@@ -11,6 +11,8 @@ pub struct Agent {
     pub name: String,
     pub description: String,
     pub prompt: String,
+    #[default]
+    pub enabled: bool,
     pub inputs: Value,
     pub outputs: Option<Value>,
     pub model_id: Uuid,

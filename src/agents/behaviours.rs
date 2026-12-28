@@ -1,33 +1,41 @@
 use laravel::model::{create, update};
 use laravel::str::Uuid;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use strands::InvokeOptions;
 
-use crate::models::{Agent, AgentRun, Recovery};
+use super::deadlines::Deadlines;
+use crate::models::{Agent, AgentRun};
 use crate::providers::clients::ModelClients;
 use crate::traces::recorder;
 
 const REPORT_PROMPT: &str = "Given our conversation so far, please provide a report using \
                              structured output with the given tool.";
 
-pub async fn run(agent: &Agent, recovery: &Recovery, step_run_id: Uuid) -> laravel::Result<()> {
-    let inputs = declared(&agent.inputs, &recovery.inputs());
+pub async fn run(
+    agent: &Agent,
+    inputs: Value,
+    recovery_id: Uuid,
+    step_run_id: Uuid,
+    deadlines: &Deadlines,
+) -> laravel::Result<Option<Value>> {
     let prompt = fill(&agent.prompt, &inputs);
     let mut agent_run = create!(AgentRun {
-        recovery_id: recovery.id,
+        recovery_id,
         step_run_id,
         agent_id: agent.id,
-        inputs: Value::Object(inputs),
+        inputs,
         started_at: laravel::now(),
     })
     .await?;
-    let answered = converse(agent, prompt, agent_run.id).await;
+    let answered = deadlines
+        .within(converse(agent, prompt, agent_run.id))
+        .await;
     let closed = update!(agent_run {
         output: answered.as_ref().ok().cloned().flatten(),
         ended_at: Some(laravel::now()),
     })
     .await;
-    answered.and(closed)
+    answered.and_then(|output| closed.map(|()| output))
 }
 
 async fn converse(
@@ -52,17 +60,8 @@ async fn converse(
     Ok(report.structured_output_value().cloned())
 }
 
-fn declared(schema: &Value, available: &Value) -> Map<String, Value> {
-    schema["properties"]
-        .as_object()
-        .into_iter()
-        .flat_map(Map::keys)
-        .map(|name| (name.clone(), available[name].clone()))
-        .collect()
-}
-
-fn fill(prompt: &str, inputs: &Map<String, Value>) -> String {
-    let mut unplaced: Vec<_> = inputs.iter().collect();
+fn fill(prompt: &str, inputs: &Value) -> String {
+    let mut unplaced: Vec<_> = inputs.as_object().into_iter().flatten().collect();
     let mut filled = String::new();
     let mut rest = prompt;
     while let Some((opened, after)) = rest.split_once("}}") {

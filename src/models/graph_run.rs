@@ -19,6 +19,7 @@ pub struct GraphRun {
     pub recovery_id: Uuid,
     pub graph_id: Option<Uuid>,
     pub status: RunStatus,
+    pub last_step: Option<String>,
     pub failure_reason: Option<String>,
     pub configuration: Value,
     pub started_at: Timestamp,
