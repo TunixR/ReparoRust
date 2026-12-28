@@ -8,6 +8,9 @@ mod recovery;
 mod robot_key;
 mod step;
 mod step_run;
+mod tool;
+mod tool_call;
+mod tool_grant;
 mod transition;
 
 pub use agent::Agent;
@@ -20,4 +23,7 @@ pub use recovery::Recovery;
 pub use robot_key::RobotKey;
 pub use step::Step;
 pub use step_run::StepRun;
+pub use tool::{Tool, ToolRole};
+pub use tool_call::ToolCall;
+pub use tool_grant::ToolGrant;
 pub use transition::Transition;

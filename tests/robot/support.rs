@@ -16,6 +16,7 @@ pub struct Backend {
 
 pub async fn serve(app: &Application) -> Backend {
     app.boot().await.expect("the application boots");
+    app::before_serving().await.expect("the server can start");
     let address = listen(app.clone().into_router()).await;
     Backend { address }
 }
@@ -236,6 +237,23 @@ pub async fn make_graph(name: &str, enabled: bool, is_recovery_graph: bool) {
     .expect("the graph is stored");
 }
 
+pub async fn grant_tool(agent: &str, tool: &str, max_calls: i32, required: bool) {
+    laravel::db::query!(
+        "INSERT INTO tool_grants (id, agent_id, tool_id, max_calls, required) \
+         SELECT uuidv7(), agents.id, tools.id, {max_calls}, {required} \
+         FROM agents, tools WHERE agents.name = {agent} AND tools.name = {tool}"
+    )
+    .statement()
+    .await
+    .expect("the tool is granted");
+}
+
+pub fn call(tool: &str, id: &str, inputs: Value) -> MockTurn {
+    MockTurn::content(vec![ContentBlock::ToolUse(ToolUseBlock::new(
+        tool, id, inputs,
+    ))])
+}
+
 pub fn failure_report() -> Value {
     json!({
         "type": "object",
@@ -246,11 +264,7 @@ pub fn failure_report() -> Value {
 }
 
 pub fn report(outputs: Value) -> MockTurn {
-    MockTurn::content(vec![ContentBlock::ToolUse(ToolUseBlock::new(
-        "strands_structured_output",
-        "report-1",
-        outputs,
-    ))])
+    call("strands_structured_output", "report-1", outputs)
 }
 
 pub async fn recoveries() -> i64 {

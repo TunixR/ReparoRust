@@ -2,7 +2,7 @@ use laravel::model::{HasMany, Relation, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use super::{Agent, Step, Transition};
+use super::{Agent, Step, ToolGrant, Transition};
 
 #[model]
 pub struct Graph {
@@ -28,7 +28,11 @@ impl Graph {
             .filter(Self::is_recovery_graph.eq(true) & Self::enabled.eq(true))
             .with(
                 Self::steps
-                    .with(Step::agent.with(Agent::model))
+                    .with(
+                        Step::agent
+                            .with(Agent::model)
+                            .with(Agent::tool_grants.with(ToolGrant::tool)),
+                    )
                     .with(Step::transitions.query(|query| query.order_by(Transition::priority))),
             )
             .first()

@@ -1,43 +1,27 @@
+use std::sync::Arc;
+
 use laravel::Error;
 use laravel::model::{create, update};
-use laravel::str::Uuid;
 use serde_json::Value;
 
 use super::bindings::Sources;
 use super::deadlines::{DeadlinePassed, Deadlines};
 use super::{behaviours, conditions};
 use crate::models::{Graph, GraphRun, Recovery, RunStatus, Step, StepRun, Transition};
+use crate::recovery::live::LiveRecovery;
+use crate::tools::registry;
 
-const NO_CONTINUATION: &str = "No agent named a Task to continue from";
-
-pub async fn run(graph: &Graph, recovery: &Recovery) -> laravel::Result<()> {
-    let mut graph_run = create!(GraphRun {
-        recovery_id: recovery.id,
-        graph_id: Some(graph.id),
-        status: RunStatus::Running,
-        configuration: serde_json::to_value(graph)?,
-        started_at: laravel::now(),
-    })
-    .await?;
-    let ran = follow(graph, &mut graph_run, recovery).await;
-    let (status, reason) = match &ran {
-        Ok((status, reason)) => (*status, reason.clone()),
-        Err(error) => (RunStatus::Failed, error.to_string()),
-    };
-    let closed = update!(graph_run {
-        status,
-        failure_reason: Some(reason),
-        ended_at: Some(laravel::now()),
-    })
-    .await;
-    ran.and(closed)
-}
-
-async fn follow(
+pub async fn run(
     graph: &Graph,
     graph_run: &mut GraphRun,
     recovery: &Recovery,
-) -> laravel::Result<(RunStatus, String)> {
+    live: &Arc<LiveRecovery>,
+) -> laravel::Result<Result<Option<Value>, String>> {
+    for agent in graph.steps.iter().map(|step| &step.agent) {
+        for grant in agent.tool_grants.iter() {
+            registry::granted(agent, grant)?;
+        }
+    }
     let deadlines = Deadlines::start(graph);
     let most_steps = graph
         .max_steps
@@ -49,11 +33,7 @@ async fn follow(
         .ok_or_else(|| Error::msg("The Recovery graph has no first step"))?;
     let mut condition: Option<&Value> = None;
     let mut sources = Sources::new(recovery)?;
-    for position in 0.. {
-        if position >= most_steps {
-            let reason = format!("The Recovery reached its graph's limit of steps: {most_steps}");
-            return Ok((RunStatus::Failed, reason));
-        }
+    for position in 0..most_steps {
         if let Some(agent) = graph.disabled_agent().await? {
             let (agent, step) = (&agent.name, &step.name);
             return Err(Error::msg(format!(
@@ -73,15 +53,15 @@ async fn follow(
             started_at: laravel::now(),
         })
         .await?;
-        let ran = run_step(step, step_run, &sources, recovery.id, &deadlines).await;
+        let ran = run_step(step, step_run, &sources, live, &deadlines).await;
         let outputs = match ran {
             Err(error) if past_the_graphs_deadline(&error) => {
-                return Ok((RunStatus::Failed, error.to_string()));
+                return Ok(Err(error.to_string()));
             }
             ran => ran?,
         };
         let Some(transition) = next_transition(step, outputs.as_ref()) else {
-            break;
+            return Ok(Ok(outputs));
         };
         if let Some(outputs) = outputs {
             sources.add(step, outputs);
@@ -93,7 +73,9 @@ async fn follow(
             .find(|step| step.id == transition.target_step_id)
             .ok_or_else(|| Error::msg("A transition leaves the Recovery graph"))?;
     }
-    Ok((RunStatus::Completed, NO_CONTINUATION.to_owned()))
+    Ok(Err(format!(
+        "The Recovery reached its graph's limit of steps: {most_steps}"
+    )))
 }
 
 fn past_the_graphs_deadline(error: &Error) -> bool {
@@ -104,13 +86,11 @@ async fn run_step(
     step: &Step,
     mut step_run: StepRun,
     sources: &Sources,
-    recovery_id: Uuid,
+    live: &Arc<LiveRecovery>,
     deadlines: &Deadlines,
 ) -> laravel::Result<Option<Value>> {
     let ran = match sources.bind(step) {
-        Ok(inputs) => {
-            behaviours::run(&step.agent, inputs, recovery_id, step_run.id, deadlines).await
-        }
+        Ok(inputs) => behaviours::run(&step.agent, inputs, live, step_run.id, deadlines).await,
         Err(error) => Err(error),
     };
     let status = match ran {

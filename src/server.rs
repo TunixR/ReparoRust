@@ -1,0 +1,27 @@
+use laravel::Application;
+use laravel::console::command;
+
+use crate::tools::registry;
+
+/// Bring the records up to date, then serve the application.
+#[command("serve", long_running)]
+pub async fn serve(
+    /// The address to listen on, instead of the server configuration's.
+    #[arg(long, value_name = "ADDRESS")]
+    host: Option<String>,
+    /// The port to listen on, instead of the server configuration's.
+    #[arg(long, value_name = "PORT")]
+    port: Option<u16>,
+    app: &Application,
+) -> laravel::Result<()> {
+    before_serving().await?;
+    let server = &app.config().server;
+    let host = host.unwrap_or_else(|| server.host.clone());
+    let port = port.unwrap_or(server.port);
+    app.clone().serve((host.as_str(), port)).await?;
+    Ok(())
+}
+
+pub async fn before_serving() -> laravel::Result<()> {
+    registry::mirror().await
+}

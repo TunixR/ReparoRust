@@ -21,6 +21,7 @@ pub struct GraphRun {
     pub status: RunStatus,
     pub last_step: Option<String>,
     pub failure_reason: Option<String>,
+    pub answer: Option<Value>,
     pub configuration: Value,
     pub started_at: Timestamp,
     pub ended_at: Option<Timestamp>,

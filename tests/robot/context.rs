@@ -4,7 +4,6 @@ use serde_json::json;
 use strands::hooks::AfterToolCallEvent;
 use strands::testing::{MockModel, MockTurn};
 use strands::tools::FunctionTool;
-use strands::types::{ContentBlock, ToolUseBlock};
 
 use crate::support;
 
@@ -25,9 +24,8 @@ async fn a_tool_and_its_hook_write_rows_in_laravels_context(
                 Ok("written".to_owned().into())
             }
         });
-    let call = ToolUseBlock::new("write", "write-1", json!({}));
     let model = MockModel::from_turns([
-        MockTurn::content(vec![ContentBlock::ToolUse(call)]),
+        support::call("write", "write-1", json!({})),
         MockTurn::text("Written."),
     ]);
     let mut agent = strands::Agent::builder()
