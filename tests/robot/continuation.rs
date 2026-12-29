@@ -288,6 +288,9 @@ async fn a_null_task_id_counts_as_left_out(app: Application) {
         offered["properties"]["continue_from_task_id"]["type"],
         "string"
     );
+    for (name, rules) in offered["properties"].as_object().expect("inputs by name") {
+        assert!(rules["description"].is_string(), "{name}: {rules}");
+    }
     assert_eq!(
         offered["required"],
         json!(["recovered", "process_finished", "loop_iteration"])

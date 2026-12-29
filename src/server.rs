@@ -3,14 +3,23 @@ use laravel::console::command;
 
 use crate::tools::registry;
 
-/// Bring the records up to date, then serve the application.
-#[command("serve", long_running)]
+#[command(
+    "serve",
+    long_running,
+    about = "Bring the records up to date, then serve the application"
+)]
 pub async fn serve(
-    /// The address to listen on, instead of the server configuration's.
-    #[arg(long, value_name = "ADDRESS")]
+    #[arg(
+        long,
+        value_name = "ADDRESS",
+        help = "The address to listen on, instead of the server configuration's"
+    )]
     host: Option<String>,
-    /// The port to listen on, instead of the server configuration's.
-    #[arg(long, value_name = "PORT")]
+    #[arg(
+        long,
+        value_name = "PORT",
+        help = "The port to listen on, instead of the server configuration's"
+    )]
     port: Option<u16>,
     app: &Application,
 ) -> laravel::Result<()> {
