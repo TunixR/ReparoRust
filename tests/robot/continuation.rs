@@ -282,6 +282,16 @@ async fn a_null_task_id_counts_as_left_out(app: Application) {
     let ending = recover(&app, &model).await;
 
     assert_eq!(ending.message["content"]["success"], false);
+    let offered = model.requests()[0].tool_specs[0].input_schema.clone();
+    let offered = offered.expect("the tool's inputs");
+    assert_eq!(
+        offered["properties"]["continue_from_task_id"]["type"],
+        "string"
+    );
+    assert_eq!(
+        offered["required"],
+        json!(["recovered", "process_finished", "loop_iteration"])
+    );
     let answer = last_message(&model, 1);
     assert!(
         answer.contains("The Robot is told that the run was not recovered."),

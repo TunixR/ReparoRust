@@ -9,7 +9,6 @@ use super::deadlines::{DeadlinePassed, Deadlines};
 use super::{behaviours, conditions};
 use crate::models::{Graph, GraphRun, Recovery, RunStatus, Step, StepRun, Transition};
 use crate::recovery::live::LiveRecovery;
-use crate::tools::registry;
 
 pub async fn run(
     graph: &Graph,
@@ -17,10 +16,11 @@ pub async fn run(
     recovery: &Recovery,
     live: &Arc<LiveRecovery>,
 ) -> laravel::Result<Result<Option<Value>, String>> {
-    for agent in graph.steps.iter().map(|step| &step.agent) {
-        for grant in agent.tool_grants.iter() {
-            registry::granted(agent, grant)?;
-        }
+    if let Some((agent, tool)) = graph.gone_tool() {
+        let (agent, tool) = (&agent.name, &tool.name);
+        return Err(Error::msg(format!(
+            "The agent `{agent}` may call `{tool}`, a tool that Reparo no longer has"
+        )));
     }
     let deadlines = Deadlines::start(graph);
     let most_steps = graph

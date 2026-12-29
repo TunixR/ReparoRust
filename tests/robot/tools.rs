@@ -11,9 +11,9 @@ use crate::support;
 #[seeder]
 async fn tools_of_an_older_reparo() -> laravel::Result<()> {
     db::query!(
-        "INSERT INTO tools (id, name, description, role, gone_at) VALUES \
-             (uuidv7(), 'open_door', 'Opens a door', 'names_the_continuation', NULL), \
-             (uuidv7(), 'set_continuation', 'Old words', 'names_the_continuation', '2026-12-01')"
+        "INSERT INTO tools (id, name, description, gone_at) VALUES \
+             (uuidv7(), 'open_door', 'Opens a door', NULL), \
+             (uuidv7(), 'set_continuation', 'Old words', '2026-12-01')"
     )
     .statement()
     .await?;
@@ -44,14 +44,13 @@ async fn the_tools_on_record_follow_the_ones_reparo_has_once_it_serves(
         () = started => {}
     }
 
-    let role = "names_the_continuation";
     let left_alone = json!([
-        {"name": "open_door", "role": role, "gone": false, "outdated": false},
-        {"name": "set_continuation", "role": role, "gone": true, "outdated": true}
+        {"name": "open_door", "gone": false, "outdated": false},
+        {"name": "set_continuation", "gone": true, "outdated": true}
     ]);
     let followed = json!([
-        {"name": "open_door", "role": role, "gone": true, "outdated": false},
-        {"name": "set_continuation", "role": role, "gone": false, "outdated": false}
+        {"name": "open_door", "gone": true, "outdated": false},
+        {"name": "set_continuation", "gone": false, "outdated": false}
     ]);
     assert_eq!(before_serving, Some(left_alone));
     assert_eq!(tools_on_record().await?, Some(followed));
@@ -60,7 +59,7 @@ async fn the_tools_on_record_follow_the_ones_reparo_has_once_it_serves(
 
 async fn tools_on_record() -> laravel::Result<Option<Value>> {
     db::query!(
-        "SELECT jsonb_agg(jsonb_build_object('name', name, 'role', role, \
+        "SELECT jsonb_agg(jsonb_build_object('name', name, \
              'gone', gone_at IS NOT NULL, 'outdated', description = 'Old words') ORDER BY name) \
          FROM tools"
     )

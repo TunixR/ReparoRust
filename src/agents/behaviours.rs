@@ -3,18 +3,18 @@ use std::sync::Arc;
 use laravel::model::{create, update};
 use laravel::str::Uuid;
 use serde_json::Value;
-use strands::InvokeOptions;
-use strands::hooks::AfterToolCallEvent;
-use strands::tools::{Tool, ToolExecutorStrategy};
+use strands::tools::ToolExecutorStrategy;
+use strands::{InvocationState, InvokeOptions};
 
 use super::deadlines::Deadlines;
 use crate::models::{Agent, AgentRun};
 use crate::providers::clients::ModelClients;
 use crate::recovery::live::LiveRecovery;
-use crate::tools::granted::GrantedTool;
-use crate::traces::recorder;
+use crate::tools::hooks::{CheckToolInputs, LimitToolCalls, RequireToolCalls};
+use crate::tools::in_laravel::InLaravel;
+use crate::tools::registry;
+use crate::traces::recorder::{RecordMessages, RecordToolCalls};
 
-const MOST_REMINDERS: usize = 3;
 const REPORT_PROMPT: &str = "Given our conversation so far, please provide a report using \
                              structured output with the given tool.";
 
@@ -52,50 +52,37 @@ async fn converse(
     recovery: &Arc<LiveRecovery>,
 ) -> laravel::Result<Option<Value>> {
     let clients = laravel::resolve::<dyn ModelClients>().await?;
-    let tools = agent
-        .tool_grants
+    let grants = &agent.tool_grants;
+    let tools = grants
         .iter()
-        .map(|grant| GrantedTool::new(agent, grant, agent_run_id, recovery))
+        .map(|grant| registry::tool(&grant.tool.name).map(InLaravel::new))
         .collect::<laravel::Result<Vec<_>>>()?;
     let mut conversation = strands::Agent::builder()
         .model(clients.client(&agent.model)?)
-        .tools(tools.iter().cloned())
+        .tools(tools)
         .tool_executor(ToolExecutorStrategy::Sequential)
         .printer(false)
         .build()?;
-    recorder::record_messages(&conversation, agent_run_id);
-    let called = tools.clone();
-    conversation.add_hook(move |_: &mut AfterToolCallEvent| {
-        let failure = called.iter().find_map(GrantedTool::take_failure);
-        failure.map_or(Ok(()), |error| Err(strands::Error::other(error)))
-    });
-    conversation.invoke(prompt).await?;
-    for _ in 0..MOST_REMINDERS {
-        let missing: Vec<_> = tools
-            .iter()
-            .filter(|tool| tool.is_required_and_has_not_worked())
-            .map(|tool| format!("`{}`", tool.name()))
-            .collect();
-        if missing.is_empty() {
-            break;
-        }
-        conversation.invoke(reminder(&missing.join(", "))).await?;
-    }
+    RecordMessages::new(agent_run_id).register(&conversation);
+    RecordToolCalls::new(agent_run_id, grants).register(&conversation);
+    CheckToolInputs::new(grants).register(&conversation);
+    LimitToolCalls::new(grants).register(&conversation);
+    RequireToolCalls::new(grants).register(&conversation);
+    let state = InvocationState::new();
+    state.insert(Arc::clone(recovery));
+    let working = InvokeOptions::builder()
+        .invocation_state(state.clone())
+        .build();
+    conversation.invoke_with(prompt, working).await?;
     let Some(outputs) = &agent.outputs else {
         return Ok(None);
     };
     let reporting = InvokeOptions::builder()
+        .invocation_state(state)
         .structured_output_schema_json(outputs.clone())
         .build();
     let report = conversation.invoke_with(REPORT_PROMPT, reporting).await?;
     Ok(report.structured_output_value().cloned())
-}
-
-fn reminder(missing: &str) -> String {
-    format!(
-        "You are not finished: {missing} has not worked yet. Call it before you finish. If a call \
-         is refused, correct what its error says and call it again."
-    )
 }
 
 fn fill(prompt: &str, inputs: &Value) -> String {

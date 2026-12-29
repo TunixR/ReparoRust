@@ -1,50 +1,41 @@
+use std::sync::{Arc, LazyLock};
+
 use laravel::model::{row, update};
 use laravel::{Error, db};
-use serde_json::Value;
+use strands::tools::Tool;
 
-use super::set_continuation;
-use crate::models::{Agent, Tool, ToolGrant, ToolRole};
-use crate::recovery::live::LiveRecovery;
+use super::set_continuation::SetContinuation;
+use crate::models;
 
-pub struct RegisteredTool {
-    pub name: &'static str,
-    pub description: &'static str,
-    pub role: ToolRole,
-    pub input_schema: fn() -> Value,
-    pub run: fn(Value, &LiveRecovery) -> Result<String, String>,
-}
+static TOOLS: LazyLock<[Arc<dyn Tool>; 1]> = LazyLock::new(|| [Arc::new(SetContinuation)]);
 
-static TOOLS: [RegisteredTool; 1] = [set_continuation::TOOL];
-
-pub fn granted(agent: &Agent, grant: &ToolGrant) -> laravel::Result<&'static RegisteredTool> {
-    let name = &grant.tool.name;
-    TOOLS.iter().find(|tool| tool.name == name).ok_or_else(|| {
-        Error::msg(format!(
-            "The agent `{}` may call `{name}`, a tool that Reparo no longer has",
-            agent.name
-        ))
-    })
+pub fn tool(name: &str) -> laravel::Result<Arc<dyn Tool>> {
+    TOOLS
+        .iter()
+        .find(|tool| tool.name() == name)
+        .cloned()
+        .ok_or_else(|| Error::msg(format!("Reparo has no tool `{name}`")))
 }
 
 pub async fn mirror() -> laravel::Result<()> {
     let tools = TOOLS.iter().map(|tool| {
-        row!(Tool {
-            name: tool.name,
-            description: tool.description,
-            role: tool.role,
+        row!(models::Tool {
+            name: tool.name(),
+            description: tool.description(),
             gone_at: None,
         })
     });
-    let names = TOOLS.iter().map(|tool| tool.name);
+    let names = TOOLS.iter().map(|tool| tool.name());
     db::transaction(async |_| {
-        Tool::upsert(
+        models::Tool::upsert(
             tools,
-            [Tool::name],
-            (Tool::description, Tool::role, Tool::gone_at),
+            [models::Tool::name],
+            (models::Tool::description, models::Tool::gone_at),
         )
         .await?;
         update!(
-            Tool::query().filter(Tool::name.is_not_in(names) & Tool::gone_at.is_null()) {
+            models::Tool::query()
+                .filter(models::Tool::name.is_not_in(names) & models::Tool::gone_at.is_null()) {
                 gone_at: Some(laravel::now()),
             }
         )
