@@ -1,12 +1,19 @@
+use std::sync::Arc;
+
 use laravel::model::{create, update};
 use laravel::str::Uuid;
 use serde_json::Value;
-use strands::InvokeOptions;
+use strands::tools::ToolExecutorStrategy;
+use strands::{InvocationState, InvokeOptions};
 
 use super::deadlines::Deadlines;
 use crate::models::{Agent, AgentRun};
 use crate::providers::clients::ModelClients;
-use crate::traces::recorder;
+use crate::recovery::live::LiveRecovery;
+use crate::tools::hooks::{CheckToolInputs, LimitToolCalls, RequireToolCalls};
+use crate::tools::in_laravel::InLaravel;
+use crate::tools::registry;
+use crate::traces::recorder::{RecordMessages, RecordToolCalls};
 
 const REPORT_PROMPT: &str = "Given our conversation so far, please provide a report using \
                              structured output with the given tool.";
@@ -14,13 +21,13 @@ const REPORT_PROMPT: &str = "Given our conversation so far, please provide a rep
 pub async fn run(
     agent: &Agent,
     inputs: Value,
-    recovery_id: Uuid,
+    recovery: &Arc<LiveRecovery>,
     step_run_id: Uuid,
     deadlines: &Deadlines,
 ) -> laravel::Result<Option<Value>> {
     let prompt = fill(&agent.prompt, &inputs);
     let mut agent_run = create!(AgentRun {
-        recovery_id,
+        recovery_id: recovery.id,
         step_run_id,
         agent_id: agent.id,
         inputs,
@@ -28,7 +35,7 @@ pub async fn run(
     })
     .await?;
     let answered = deadlines
-        .within(converse(agent, prompt, agent_run.id))
+        .within(converse(agent, prompt, agent_run.id, recovery))
         .await;
     let closed = update!(agent_run {
         output: answered.as_ref().ok().cloned().flatten(),
@@ -42,18 +49,36 @@ async fn converse(
     agent: &Agent,
     prompt: String,
     agent_run_id: Uuid,
+    recovery: &Arc<LiveRecovery>,
 ) -> laravel::Result<Option<Value>> {
     let clients = laravel::resolve::<dyn ModelClients>().await?;
+    let grants = &agent.tool_grants;
+    let tools = grants
+        .iter()
+        .map(|grant| registry::tool(&grant.tool.name).map(InLaravel::new))
+        .collect::<laravel::Result<Vec<_>>>()?;
     let mut conversation = strands::Agent::builder()
         .model(clients.client(&agent.model)?)
+        .tools(tools)
+        .tool_executor(ToolExecutorStrategy::Sequential)
         .printer(false)
         .build()?;
-    recorder::record_messages(&conversation, agent_run_id);
-    conversation.invoke(prompt).await?;
+    RecordMessages::new(agent_run_id).register(&conversation);
+    RecordToolCalls::new(agent_run_id, grants).register(&conversation);
+    CheckToolInputs::new(grants).register(&conversation);
+    LimitToolCalls::new(grants).register(&conversation);
+    RequireToolCalls::new(grants).register(&conversation);
+    let state = InvocationState::new();
+    state.insert(Arc::clone(recovery));
+    let working = InvokeOptions::builder()
+        .invocation_state(state.clone())
+        .build();
+    conversation.invoke_with(prompt, working).await?;
     let Some(outputs) = &agent.outputs else {
         return Ok(None);
     };
     let reporting = InvokeOptions::builder()
+        .invocation_state(state)
         .structured_output_schema_json(outputs.clone())
         .build();
     let report = conversation.invoke_with(REPORT_PROMPT, reporting).await?;

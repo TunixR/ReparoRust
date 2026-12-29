@@ -1,9 +1,9 @@
-use laravel::model::{BelongsTo, model};
+use laravel::model::{BelongsTo, HasMany, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde_json::Value;
 
-use super::LanguageModel;
+use super::{LanguageModel, ToolGrant};
 
 #[model]
 pub struct Agent {
@@ -18,6 +18,8 @@ pub struct Agent {
     pub model_id: Uuid,
     #[belongs_to]
     pub model: BelongsTo<LanguageModel>,
+    #[has_many]
+    pub tool_grants: HasMany<ToolGrant>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

@@ -6,6 +6,7 @@ use strands::models::Model;
 
 use crate::models::LanguageModel;
 use crate::providers::clients::ModelClients;
+pub use crate::tools::in_laravel::InLaravel;
 
 pub fn create() -> Application {
     configure().create()
