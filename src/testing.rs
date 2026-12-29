@@ -5,7 +5,7 @@ use laravel::foundation::ApplicationBuilder;
 use strands::models::Model;
 
 use crate::models::LanguageModel;
-use crate::providers::clients::ModelClients;
+use crate::providers::clients::{CallsPerReply, ModelClients};
 pub use crate::tools::in_laravel::InLaravel;
 
 pub fn create() -> Application {
@@ -21,7 +21,7 @@ pub fn configure() -> ApplicationBuilder {
 struct OneClient(Arc<dyn Model>);
 
 impl ModelClients for OneClient {
-    fn client(&self, _model: &LanguageModel) -> laravel::Result<Arc<dyn Model>> {
+    fn client(&self, _: &LanguageModel, _: CallsPerReply) -> laravel::Result<Arc<dyn Model>> {
         Ok(Arc::clone(&self.0))
     }
 }

@@ -16,6 +16,16 @@ pub enum Provider {
     OpenAiCompatible,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
+#[serde(rename_all = "snake_case")]
+pub enum CoordinateSpace {
+    ScreenshotPixels,
+    #[serde(rename = "qwen2_5_resized")]
+    Qwen25Resized,
+    #[serde(rename = "normalized_1000")]
+    Normalized1000,
+}
+
 #[model(table = "models")]
 pub struct LanguageModel {
     pub id: Uuid,
@@ -23,6 +33,7 @@ pub struct LanguageModel {
     pub provider: Provider,
     pub address: String,
     pub reasoning_effort: Option<String>,
+    pub coordinate_space: Option<CoordinateSpace>,
     #[serde(skip)]
     pub api_key: Option<Encrypted<String>>,
     pub input_price: Option<Decimal>,

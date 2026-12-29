@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use futures_util::{SinkExt, StreamExt};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use strands::testing::MockTurn;
+use strands::testing::{MockModel, MockTurn};
 use strands::types::{ContentBlock, ToolUseBlock};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -89,13 +89,54 @@ impl Robot {
         self.ending().await
     }
 
-    pub async fn ending(mut self) -> Ending {
-        let message = match self.socket.next().await {
+    pub async fn receive(&mut self) -> Value {
+        match self.socket.next().await {
             Some(Ok(Message::Text(text))) => {
                 serde_json::from_str(text.as_str()).expect("the backend sends JSON")
             }
-            other => panic!("expected the backend's last message, got {other:?}"),
-        };
+            other => panic!("expected a message of the backend, got {other:?}"),
+        }
+    }
+
+    pub async fn show(&mut self, text: Option<&str>, image: Option<(&str, Vec<u8>)>) {
+        assert_eq!(
+            self.receive().await,
+            json!({"type": "observe", "content": {}})
+        );
+        let announced = image.as_ref().map(|(kind, _)| json!({"media_type": kind}));
+        let shown = json!({"text": text, "image": announced});
+        self.send(Message::text(shown.to_string())).await;
+        if let Some((_, bytes)) = image {
+            self.send(Message::binary(bytes)).await;
+        }
+    }
+
+    pub async fn perform(&mut self, error: Option<&str>) -> Value {
+        let request = self.receive().await;
+        self.answer(&request, error).await;
+        request["content"].clone()
+    }
+
+    pub async fn answer(&mut self, request: &Value, error: Option<&str>) {
+        assert_eq!(request["type"], "action", "{request}");
+        let answer = json!({
+            "success": error.is_none(),
+            "action_type": request["content"]["action_type"],
+            "error": error
+        });
+        self.send(Message::text(answer.to_string())).await;
+    }
+
+    pub async fn pong(&mut self) {
+        self.send(Message::Ping("read so far".into())).await;
+        match self.socket.next().await {
+            Some(Ok(Message::Pong(_))) => {}
+            other => panic!("expected a Pong, got {other:?}"),
+        }
+    }
+
+    pub async fn ending(mut self) -> Ending {
+        let message = self.receive().await;
         let close_code = match self.socket.next().await {
             Some(Ok(Message::Close(Some(frame)))) => u16::from(frame.code),
             other => panic!("expected a close frame, got {other:?}"),
@@ -194,6 +235,18 @@ pub async fn make_recovery_graph_of(prompt: &str, inputs: Value, outputs: Option
     .expect("the graph's step is stored");
 }
 
+pub async fn make_acting_graph(prompt: &str) {
+    let task = json!({"task": {"type": "string", "default": "Press Pay"}});
+    make_recovery_graph_of(prompt, task, None).await;
+    laravel::db::query!(
+        "WITH agent AS (UPDATE agents SET type = 'acts_on_ui') \
+         UPDATE models SET coordinate_space = 'normalized_1000'"
+    )
+    .statement()
+    .await
+    .expect("the agent acts on the UI");
+}
+
 pub async fn add_step(name: &str, inputs: Value, input_map: Value, outputs: Option<Value>) {
     let agent = format!("{name} agent");
     let prompt = format!("Do {name}.");
@@ -252,6 +305,33 @@ pub fn call(tool: &str, id: &str, inputs: Value) -> MockTurn {
     MockTurn::content(vec![ContentBlock::ToolUse(ToolUseBlock::new(
         tool, id, inputs,
     ))])
+}
+
+pub fn finish(goal_reached: bool, summary: &str) -> MockTurn {
+    let inputs = json!({"goal_reached": goal_reached, "summary": summary});
+    call("finished", "finished-1", inputs)
+}
+
+pub fn last_message(model: &MockModel, request: usize) -> Value {
+    let requests = model.requests();
+    let message = requests[request].messages.last().expect("a message");
+    serde_json::to_value(&message.content).expect("the message is JSON")
+}
+
+pub fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    bytes.extend(width.to_be_bytes());
+    bytes.extend(height.to_be_bytes());
+    bytes.extend([8, 2, 0, 0, 0]);
+    bytes
+}
+
+pub fn jpeg(width: u16, height: u16) -> Vec<u8> {
+    let mut bytes = b"\xff\xd8\xff\xc0\x00\x11\x08".to_vec();
+    bytes.extend(height.to_be_bytes());
+    bytes.extend(width.to_be_bytes());
+    bytes.extend([3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+    bytes
 }
 
 pub fn failure_report() -> Value {

@@ -5,5 +5,6 @@ pub mod hand_over;
 pub mod inputs;
 pub mod live;
 pub mod payload;
+pub mod robot;
 
 pub use connection::routes;

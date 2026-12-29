@@ -4,7 +4,10 @@ use std::sync::LazyLock;
 use jsonschema::Validator;
 use laravel::db;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
+
+use super::grounding::Grounding;
+use crate::tools::hooks::inputs;
 
 const RESERVED_NAMES: [&str; 4] = ["finished", "alter_variable", "set_continuation", "wait"];
 const LONGEST_NAME: usize = 64;
@@ -21,6 +24,75 @@ pub struct RecoveryActionDefinition {
     pub name: String,
     pub description: String,
     pub input_schema: Value,
+}
+
+impl RecoveryActionDefinition {
+    pub fn schema_for_the_model(&self) -> Value {
+        let mut schema = self.input_schema.clone();
+        fill_in_points(&mut schema);
+        schema
+    }
+
+    pub fn read_call(&self, inputs: Value, grounding: Option<Grounding>) -> Result<Value, String> {
+        let mut inputs = inputs::check(&self.schema_for_the_model(), inputs)?;
+        ground_points(&self.input_schema, &mut inputs, grounding)?;
+        Ok(inputs)
+    }
+}
+
+fn is_point(schema: &Value) -> bool {
+    schema["format"] == "point"
+}
+
+fn fill_in_points(schema: &mut Value) {
+    if is_point(schema) {
+        let mut point = json!({
+            "type": "object",
+            "properties": {"x": {"type": "integer"}, "y": {"type": "integer"}},
+            "required": ["x", "y"],
+            "additionalProperties": false
+        });
+        if let Some(description) = schema.get("description") {
+            point["description"] = description.clone();
+        }
+        *schema = point;
+        return;
+    }
+    if let Some(items) = schema.get_mut("items") {
+        fill_in_points(items);
+    }
+    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+        properties.values_mut().for_each(fill_in_points);
+    }
+}
+
+fn ground_points(
+    schema: &Value,
+    value: &mut Value,
+    grounding: Option<Grounding>,
+) -> Result<(), String> {
+    if is_point(schema) {
+        let grounding =
+            grounding.ok_or("a point needs an image, and the latest Observation has none")?;
+        let at = |axis| value[axis].as_f64().expect("a checked point has integers");
+        let (x, y) = grounding.pixel(at("x"), at("y"))?;
+        *value = json!({"x": x, "y": y});
+        return Ok(());
+    }
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                ground_points(&schema["items"], item, grounding)?;
+            }
+        }
+        Value::Object(inputs) => {
+            for (name, input) in inputs {
+                ground_points(&schema["properties"][name], input, grounding)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 pub fn check(definitions: &[RecoveryActionDefinition]) -> Result<(), String> {
