@@ -48,7 +48,7 @@ async fn the_robot_continues_only_from_a_task_of_its_process_model(app: Applicat
             "variables": {"invoice": "INV-7", "attempts": 2}
         })
     );
-    let refusal = last_message(&model, 1);
+    let refusal = support::last_message(&model, 1).to_string();
     assert!(
         refusal.contains(
             "`aprove` is not a Task of the Process model; \
@@ -214,7 +214,7 @@ async fn an_agent_is_sent_back_until_its_required_tool_has_worked(app: Applicati
         "approve"
     );
     for sent_back in [1, 3] {
-        let reminder = last_message(&model, sent_back);
+        let reminder = support::last_message(&model, sent_back).to_string();
         assert!(
             reminder.contains("not finished: `set_continuation` has not worked yet"),
             "{reminder}"
@@ -258,7 +258,7 @@ async fn inputs_a_model_wrote_as_text_are_read_and_wrong_ones_are_refused(app: A
     let content = &ending.message["content"];
     assert_eq!(content["continue_from_task_id"], "approve", "{content}");
     assert_eq!(content["loop_iteration"], json!([2]));
-    let refusal = last_message(&model, 1);
+    let refusal = support::last_message(&model, 1).to_string();
     for wrong in [
         "recovered: \\\"maybe\\\" is not of type",
         "'why' was unexpected",
@@ -295,7 +295,7 @@ async fn a_null_task_id_counts_as_left_out(app: Application) {
         offered["required"],
         json!(["recovered", "process_finished", "loop_iteration"])
     );
-    let answer = last_message(&model, 1);
+    let answer = support::last_message(&model, 1).to_string();
     assert!(
         answer.contains("The Robot is told that the run was not recovered."),
         "{answer}"
@@ -420,10 +420,4 @@ fn continuation(task_id: &str, passes: &[i64]) -> Value {
 
 fn decide(id: &str, inputs: Value) -> MockTurn {
     support::call("set_continuation", id, inputs)
-}
-
-fn last_message(model: &MockModel, request: usize) -> String {
-    let requests = model.requests();
-    let message = requests[request].messages.last().expect("a message");
-    serde_json::to_string(&message.content).expect("a message is JSON")
 }

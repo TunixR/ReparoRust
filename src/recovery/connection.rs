@@ -7,6 +7,7 @@ use laravel::task;
 use super::answer::Answer;
 use super::ending;
 use super::hand_over::{self, Refusal};
+use super::robot;
 use crate::auth::robot_keys::Robot;
 use crate::models::{Graph, Recovery, RobotKey};
 
@@ -20,7 +21,7 @@ async fn connect(Robot(robot_key): Robot, upgrade: WebSocketUpgrade) -> Response
 }
 
 async fn serve(mut socket: WebSocket, robot_key: RobotKey) {
-    let Some(first) = first_frame(&mut socket).await else {
+    let Some(first) = robot::next_frame(&mut socket).await else {
         return;
     };
     let taken = match first {
@@ -39,8 +40,10 @@ async fn serve(mut socket: WebSocket, robot_key: RobotKey) {
     }
 }
 
-async fn recover(socket: WebSocket, recovery: Recovery, graph: Graph) -> laravel::Result<()> {
-    let answer = ending::reach(&graph, recovery)
+async fn recover(mut socket: WebSocket, recovery: Recovery, graph: Graph) -> laravel::Result<()> {
+    let (robot, requests) = robot::handle();
+    let recovered = ending::reach(&graph, recovery, robot);
+    let answer = robot::serve_while(&mut socket, requests, recovered)
         .await
         .unwrap_or_else(|error| Refusal::internal(error).into());
     end(socket, answer).await;
@@ -58,15 +61,5 @@ async fn end(mut socket: WebSocket, answer: Answer) {
             reason: answer.close_reason.into(),
         };
         let _ = socket.send(Message::Close(Some(frame))).await;
-    }
-}
-
-async fn first_frame(socket: &mut WebSocket) -> Option<Message> {
-    loop {
-        match socket.recv().await? {
-            Ok(Message::Ping(_) | Message::Pong(_)) => {}
-            Ok(Message::Close(_)) | Err(_) => return None,
-            Ok(frame) => return Some(frame),
-        }
     }
 }

@@ -52,14 +52,15 @@ impl Answer {
     }
 
     pub fn report(self, outputs: &Value) {
+        self.call("strands_structured_output", outputs);
+    }
+
+    pub fn call(self, tool: &str, inputs: &Value) {
         let call = json!({
             "index": 0,
-            "id": "report-1",
+            "id": "call-1",
             "type": "function",
-            "function": {
-                "name": "strands_structured_output",
-                "arguments": outputs.to_string()
-            }
+            "function": {"name": tool, "arguments": inputs.to_string()}
         });
         self.send(
             json!({"role": "assistant", "tool_calls": [call]}),

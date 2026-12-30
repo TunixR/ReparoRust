@@ -1,5 +1,5 @@
 mod check_tool_inputs;
-mod inputs;
+pub mod inputs;
 mod limit_tool_calls;
 mod require_tool_calls;
 

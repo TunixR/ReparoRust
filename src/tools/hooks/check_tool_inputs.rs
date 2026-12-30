@@ -4,17 +4,15 @@ use strands::hooks::{BeforeToolCallEvent, Hook};
 use strands::{Agent, BoxError};
 
 use super::inputs;
-use crate::models::ToolGrant;
 
 pub struct CheckToolInputs {
     tools: HashSet<String>,
 }
 
 impl CheckToolInputs {
-    pub fn new(grants: &[ToolGrant]) -> Self {
-        let tools = grants.iter().map(|grant| grant.tool.name.clone());
+    pub fn new<'a>(tools: impl IntoIterator<Item = &'a str>) -> Self {
         Self {
-            tools: tools.collect(),
+            tools: tools.into_iter().map(str::to_owned).collect(),
         }
     }
 

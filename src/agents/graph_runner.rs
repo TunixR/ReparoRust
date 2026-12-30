@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::bindings::Sources;
 use super::deadlines::{DeadlinePassed, Deadlines};
-use super::{behaviours, conditions};
+use super::{agent_runner, conditions};
 use crate::models::{Graph, GraphRun, Recovery, RunStatus, Step, StepRun, Transition};
 use crate::recovery::live::LiveRecovery;
 
@@ -90,7 +90,7 @@ async fn run_step(
     deadlines: &Deadlines,
 ) -> laravel::Result<Option<Value>> {
     let ran = match sources.bind(step) {
-        Ok(inputs) => behaviours::run(&step.agent, inputs, live, step_run.id, deadlines).await,
+        Ok(inputs) => agent_runner::run(&step.agent, inputs, live, step_run.id, deadlines).await,
         Err(error) => Err(error),
     };
     let status = match ran {

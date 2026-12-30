@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::answer::Answer;
 use super::hand_over::Refusal;
 use super::live::{Conclusion, LiveRecovery};
+use super::robot::RobotHandle;
 use crate::agents::graph_runner;
 use crate::models::{Graph, GraphRun, Recovery, RunStatus};
 
@@ -14,7 +15,11 @@ const NO_CONTINUATION: &str = "No agent named a Task to continue from";
 const NOT_RECOVERED: &str = "An agent said that the run was not recovered";
 const NO_SUCCESS: &str = "The last agent did not report success";
 
-pub async fn reach(graph: &Graph, mut recovery: Recovery) -> laravel::Result<Answer> {
+pub async fn reach(
+    graph: &Graph,
+    mut recovery: Recovery,
+    robot: RobotHandle,
+) -> laravel::Result<Answer> {
     let mut graph_run = create!(GraphRun {
         recovery_id: recovery.id,
         graph_id: Some(graph.id),
@@ -23,7 +28,7 @@ pub async fn reach(graph: &Graph, mut recovery: Recovery) -> laravel::Result<Ans
         started_at: laravel::now(),
     })
     .await?;
-    let live = Arc::new(LiveRecovery::from(&recovery));
+    let live = Arc::new(LiveRecovery::new(&recovery, robot));
     let ran = graph_runner::run(graph, &mut graph_run, &recovery, &live).await;
     let done = |conclusion| Answer::done(&recovery, conclusion);
     let (status, failure_reason, answer) = match ran {
