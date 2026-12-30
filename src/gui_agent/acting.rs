@@ -7,25 +7,29 @@ use serde_json::{Value, json};
 use strands::hooks::{AfterToolsEvent, BeforeToolsEvent, Hook};
 use strands::tools::{FunctionTool, Tool, ToolError};
 use strands::types::{ContentBlock, ToolResultContent};
-use strands::{Agent, BoxError};
+use strands::{BoxError, InvocationState};
 
 use super::action_definitions::RecoveryActionDefinition;
 use super::grounding::Grounding;
 use super::observation::Observation;
-use crate::models::{CoordinateSpace, PerformedAction};
+use crate::agents::behaviour::{Behaviour, Opening};
+use crate::models::{Agent, CoordinateSpace, PerformedAction};
+use crate::providers::clients::CallsPerReply;
 use crate::recovery::live::LiveRecovery;
-use crate::recovery::robot::{RequestError, RobotHandle};
+use crate::recovery::robot::RequestError;
 use crate::tools::hooks::CheckToolInputs;
 
 const FINISHED: &str = "finished";
+const COORDINATES: &str = "{{coordinates}}";
 
 #[derive(Clone)]
 pub struct Acting(Arc<Run>);
 
 struct Run {
     agent_run_id: Uuid,
-    robot: RobotHandle,
+    prompt: String,
     space: CoordinateSpace,
+    recovery: Arc<LiveRecovery>,
     progress: Mutex<Progress>,
 }
 
@@ -49,45 +53,24 @@ enum TurnError {
 }
 
 impl Acting {
-    pub async fn start(
+    pub fn new(
+        agent: &Agent,
         agent_run_id: Uuid,
-        space: CoordinateSpace,
-        recovery: &LiveRecovery,
-    ) -> laravel::Result<(Self, Observation)> {
-        let acting = Self(Arc::new(Run {
+        recovery: Arc<LiveRecovery>,
+    ) -> laravel::Result<Self> {
+        let space = agent.model.coordinate_space.ok_or_else(|| {
+            let (agent, model) = (&agent.name, &agent.model.name);
+            Error::msg(format!(
+                "The agent `{agent}` acts on the UI, and its Model `{model}` has no coordinate space"
+            ))
+        })?;
+        Ok(Self(Arc::new(Run {
             agent_run_id,
-            robot: recovery.robot.clone(),
+            prompt: agent.prompt.clone(),
             space,
+            recovery,
             progress: Mutex::default(),
-        }));
-        let observation = acting.observe().await?;
-        Ok((acting, observation))
-    }
-
-    pub fn coordinates(&self) -> String {
-        let grounding = self.progress().seen.grounding;
-        grounding.map_or_else(String::new, |grounding| grounding.describe())
-    }
-
-    pub fn tools(&self, definitions: &[RecoveryActionDefinition]) -> Vec<Arc<dyn Tool>> {
-        let actions = definitions.iter().map(|definition| self.action(definition));
-        actions.chain([self.finished()]).collect()
-    }
-
-    pub fn register(self, agent: &Agent) {
-        CheckToolInputs::new([FINISHED]).register(agent);
-        agent.add_hook_impl::<BeforeToolsEvent<'_>>(self.clone());
-        agent.add_hook_impl::<AfterToolsEvent<'_>>(self);
-    }
-
-    pub fn report(&self) -> Value {
-        let mut progress = self.progress();
-        let actions = std::mem::take(&mut progress.actions);
-        let mut report = progress.finished.take().unwrap_or_else(
-            || json!({"goal_reached": false, "summary": "Stopped without calling `finished`."}),
-        );
-        report["actions"] = actions.into();
-        report
+        })))
     }
 
     fn action(&self, definition: &RecoveryActionDefinition) -> Arc<dyn Tool> {
@@ -155,7 +138,12 @@ impl Acting {
             started_at: laravel::now(),
         })
         .await?;
-        let answered = self.0.robot.perform(&definition.name, &robot_inputs).await;
+        let answered = self
+            .0
+            .recovery
+            .robot
+            .perform(&definition.name, &robot_inputs)
+            .await;
         let worked = answered.as_ref().ok().map(|performed| performed.worked);
         let reported = json!({"name": definition.name, "worked": worked});
         self.progress().actions.push(reported);
@@ -183,7 +171,7 @@ impl Acting {
 
     async fn observe(&self) -> Result<Observation, RequestError> {
         self.progress().seen = Seen::default();
-        let observation = self.0.robot.observe().await?;
+        let observation = self.0.recovery.robot.observe().await?;
         let size = observation.image.as_ref().map(|image| image.size);
         self.progress().seen = Seen {
             text: observation.text.clone(),
@@ -197,6 +185,49 @@ impl Acting {
             .progress
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[strands::async_trait]
+impl Behaviour for Acting {
+    fn calls_per_reply(&self) -> CallsPerReply {
+        CallsPerReply::One
+    }
+
+    fn tools(&self) -> laravel::Result<Vec<Arc<dyn Tool>>> {
+        let definitions = self.0.recovery.recovery_actions.iter();
+        let actions = definitions.map(|definition| self.action(definition));
+        Ok(actions.chain([self.finished()]).collect())
+    }
+
+    fn register_hooks(&self, conversation: &strands::Agent) {
+        CheckToolInputs::new([FINISHED]).register(conversation);
+        conversation.add_hook_impl::<BeforeToolsEvent<'_>>(self.clone());
+        conversation.add_hook_impl::<AfterToolsEvent<'_>>(self.clone());
+    }
+
+    async fn opening(&self) -> laravel::Result<Opening> {
+        let observation = self.observe().await?;
+        let grounding = self.progress().seen.grounding;
+        let coordinates = grounding.map_or_else(String::new, |grounding| grounding.describe());
+        Ok(Opening {
+            prompt: self.0.prompt.replace(COORDINATES, &coordinates),
+            observation: Some(observation),
+        })
+    }
+
+    async fn report(
+        &self,
+        _: &mut strands::Agent,
+        _: InvocationState,
+    ) -> laravel::Result<Option<Value>> {
+        let mut progress = self.progress();
+        let actions = std::mem::take(&mut progress.actions);
+        let mut report = progress.finished.take().unwrap_or_else(
+            || json!({"goal_reached": false, "summary": "Stopped without calling `finished`."}),
+        );
+        report["actions"] = actions.into();
+        Ok(Some(report))
     }
 }
 

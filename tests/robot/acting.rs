@@ -55,6 +55,8 @@ async fn an_agent_acts_on_the_ui_until_it_is_finished(app: Application) -> larav
         })
     );
     let requests = model.requests();
+    let sent = serde_json::to_string(&requests[1].messages)?;
+    assert_eq!(sent.matches("Press Pay").count(), 1, "{sent}");
     let tools: Vec<_> = requests[0].tool_specs.iter().collect();
     let names: Vec<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
     assert_eq!(names, ["click", "finished"]);
