@@ -58,7 +58,8 @@ One crate, whose library is called `app`. `CONTRIBUTING.md` gives each area its 
 
 A page or an action takes a route file in `src/routes/` and a handler module in
 `src/http/handlers/`, one of each per resource. `src/routes/mod.rs` lists the route files, and
-everything inside its `Authenticate` group needs a session. A route for Robots is registered in
+everything inside its `Authenticate` group needs a session. `require_password_change` covers the
+whole `web` group, so a new page needs nothing for it. A route for Robots is registered in
 `src/app.rs` instead, outside the `web` group: it takes a Robot key, not a session or a CSRF token.
 Until the cockpit exists, `src/http/stopgaps.rs` and `resources/views/stopgaps/` draw every page: a
 new one needs no view file.

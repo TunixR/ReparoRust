@@ -1,5 +1,8 @@
+mod account;
 mod administrators;
+mod given_passwords;
 mod pages;
+mod passwords;
 mod permissions;
 mod remembering;
 mod sessions;

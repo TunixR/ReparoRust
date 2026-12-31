@@ -1,8 +1,10 @@
 use laravel::auth::{Authenticatable, RememberToken};
 use laravel::hash::PasswordHash;
-use laravel::model::model;
+use laravel::model::{HasMany, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
+
+use super::UserRole;
 
 #[model]
 #[derive(Authenticatable)]
@@ -20,4 +22,6 @@ pub struct User {
     pub remember_token: Option<RememberToken>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+    #[has_many]
+    pub roles: HasMany<UserRole>,
 }
