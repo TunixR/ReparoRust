@@ -5,7 +5,7 @@ use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{LanguageModel, ToolGrant};
+use super::{AgentGrant, LanguageModel, ToolGrant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Enum)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +33,8 @@ pub struct Agent {
     pub model: BelongsTo<LanguageModel>,
     #[has_many]
     pub tool_grants: HasMany<ToolGrant>,
+    #[has_many]
+    pub agent_grants: HasMany<AgentGrant>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
 }

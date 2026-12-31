@@ -6,22 +6,23 @@ use strands::types::ToolResultStatus;
 use strands::{Agent, BoxError};
 
 use super::around_tool_calls;
-use crate::models::ToolGrant;
+
+pub struct Limit {
+    pub most: i32,
+    pub failures_count: bool,
+}
 
 #[derive(Clone)]
 pub struct LimitToolCalls {
-    limits: Arc<HashMap<String, i32>>,
-    worked: Arc<Mutex<HashMap<String, i32>>>,
+    limits: Arc<HashMap<String, Limit>>,
+    counted: Arc<Mutex<HashMap<String, i32>>>,
 }
 
 impl LimitToolCalls {
-    pub fn new(grants: &[ToolGrant]) -> Self {
-        let limits = grants
-            .iter()
-            .map(|grant| (grant.tool.name.clone(), grant.max_calls));
+    pub fn new(limits: impl IntoIterator<Item = (String, Limit)>) -> Self {
         Self {
-            limits: Arc::new(limits.collect()),
-            worked: Arc::default(),
+            limits: Arc::new(limits.into_iter().collect()),
+            counted: Arc::default(),
         }
     }
 
@@ -34,11 +35,13 @@ impl LimitToolCalls {
 impl Hook<BeforeToolCallEvent> for LimitToolCalls {
     async fn handle(&self, event: &mut BeforeToolCallEvent) -> Result<(), BoxError> {
         let name = &event.tool_use().name;
-        let worked = self.worked.lock().unwrap_or_else(PoisonError::into_inner);
-        let worked = worked.get(name).copied().unwrap_or_default();
-        if let Some(limit) = self.limits.get(name).filter(|limit| worked >= **limit) {
+        let Some(Limit { most, .. }) = self.limits.get(name) else {
+            return Ok(());
+        };
+        let counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+        if counted.get(name).is_some_and(|counted| counted >= most) {
             let reason = format!(
-                "`{name}` has reached its limit of calls in this run: {limit}. Go on without it"
+                "`{name}` has reached its limit of calls in this run: {most}. Go on without it"
             );
             event.set_cancel(reason);
         }
@@ -49,9 +52,15 @@ impl Hook<BeforeToolCallEvent> for LimitToolCalls {
 #[strands::async_trait]
 impl Hook<AfterToolCallEvent> for LimitToolCalls {
     async fn handle(&self, event: &mut AfterToolCallEvent) -> Result<(), BoxError> {
-        if event.result().status == ToolResultStatus::Success {
-            let mut worked = self.worked.lock().unwrap_or_else(PoisonError::into_inner);
-            *worked.entry(event.tool_use().name.clone()).or_default() += 1;
+        let name = &event.tool_use().name;
+        let Some(limit) = self.limits.get(name) else {
+            return Ok(());
+        };
+        let worked = event.result().status == ToolResultStatus::Success;
+        let failed = event.error().is_some();
+        if worked || (failed && limit.failures_count) {
+            let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
+            *counted.entry(name.clone()).or_default() += 1;
         }
         Ok(())
     }

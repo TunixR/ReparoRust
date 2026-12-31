@@ -1,5 +1,28 @@
 use serde_json::Value;
 
+use super::nullable::{is_nullable, without_null};
+
+pub fn offer_plainly(schema: &mut Value) {
+    let mut optional = Vec::new();
+    let inputs = schema.get_mut("properties").and_then(Value::as_object_mut);
+    for (name, rules) in inputs.into_iter().flatten() {
+        if value_when_left_out(rules).is_some() {
+            optional.push(name.clone());
+        }
+        if is_nullable(rules) {
+            without_null(rules);
+        }
+    }
+    if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+        required.retain(|name| !optional.iter().any(|optional| name == optional));
+    }
+}
+
+fn value_when_left_out(rules: &Value) -> Option<Value> {
+    let default = rules.get("default").cloned();
+    default.or_else(|| is_nullable(rules).then_some(Value::Null))
+}
+
 pub fn check(schema: &Value, inputs: Value) -> Result<Value, String> {
     let Value::Object(mut inputs) = inputs else {
         return Err("the inputs must be a JSON object".into());
@@ -7,12 +30,15 @@ pub fn check(schema: &Value, inputs: Value) -> Result<Value, String> {
     let required = schema["required"].as_array();
     let is_required = |name: &str| required.is_some_and(|names| names.iter().any(|n| n == name));
     for (name, rules) in schema["properties"].as_object().into_iter().flatten() {
-        let Some(value) = inputs.get(name) else {
-            continue;
-        };
-        if value.is_null() && !is_required(name) {
+        let unwanted_null = |value: &Value| value.is_null() && !is_required(name);
+        if !is_nullable(rules) && inputs.get(name).is_some_and(unwanted_null) {
             inputs.remove(name);
-        } else if let Some(read) = read_from_text(value, rules) {
+        }
+        let read = match inputs.get(name) {
+            Some(value) => read_from_text(value, rules),
+            None => value_when_left_out(rules),
+        };
+        if let Some(read) = read {
             inputs.insert(name.clone(), read);
         }
     }

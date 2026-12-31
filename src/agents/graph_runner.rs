@@ -4,24 +4,27 @@ use laravel::Error;
 use laravel::model::{create, update};
 use serde_json::Value;
 
+use super::agent_runner::{RunContext, RunOf};
 use super::bindings::Sources;
 use super::deadlines::{DeadlinePassed, Deadlines};
+use super::recovery_graph::RecoveryGraph;
 use super::{agent_runner, conditions};
-use crate::models::{Graph, GraphRun, Recovery, RunStatus, Step, StepRun, Transition};
+use crate::models::{GraphRun, Recovery, RunStatus, Step, StepRun, Transition};
 use crate::recovery::live::LiveRecovery;
 
 pub async fn run(
-    graph: &Graph,
+    recovery_graph: &RecoveryGraph,
     graph_run: &mut GraphRun,
     recovery: &Recovery,
     live: &Arc<LiveRecovery>,
 ) -> laravel::Result<Result<Option<Value>, String>> {
-    if let Some((agent, tool)) = graph.gone_tool() {
+    if let Some((agent, tool)) = recovery_graph.gone_tool() {
         let (agent, tool) = (&agent.name, &tool.name);
         return Err(Error::msg(format!(
             "The agent `{agent}` may call `{tool}`, a tool that Reparo no longer has"
         )));
     }
+    let graph = &recovery_graph.graph;
     let deadlines = Deadlines::start(graph);
     let most_steps = graph
         .max_steps
@@ -35,7 +38,7 @@ pub async fn run(
     let mut sources = Sources::new(recovery)?;
     for position in 0..most_steps {
         live.robot.still_wanted()?;
-        if let Some(agent) = graph.disabled_agent().await? {
+        if let Some(agent) = recovery_graph.disabled_agent().await? {
             let (agent, step) = (&agent.name, &step.name);
             return Err(Error::msg(format!(
                 "The agent `{agent}` was disabled, so the Recovery stopped before `{step}`"
@@ -54,7 +57,12 @@ pub async fn run(
             started_at: laravel::now(),
         })
         .await?;
-        let ran = run_step(step, step_run, &sources, live, &deadlines).await;
+        let context = RunContext {
+            recovery: Arc::clone(live),
+            called_agents: Arc::clone(&recovery_graph.called_agents),
+            deadline: deadlines.start_step()?,
+        };
+        let ran = run_step(step, step_run, &sources, &context).await;
         let outputs = match ran {
             Err(error) if past_the_graphs_deadline(&error) => {
                 return Ok(Err(error.to_string()));
@@ -88,11 +96,11 @@ async fn run_step(
     step: &Step,
     mut step_run: StepRun,
     sources: &Sources,
-    live: &Arc<LiveRecovery>,
-    deadlines: &Deadlines,
+    context: &RunContext,
 ) -> laravel::Result<Option<Value>> {
+    let of = RunOf::Step(step_run.id);
     let ran = match sources.bind(step) {
-        Ok(inputs) => agent_runner::run(&step.agent, inputs, live, step_run.id, deadlines).await,
+        Ok(inputs) => agent_runner::run(&step.agent, inputs, of, context).await,
         Err(error) => Err(error),
     };
     let status = match ran {
@@ -105,7 +113,7 @@ async fn run_step(
         ended_at: Some(laravel::now()),
     })
     .await;
-    ran.and_then(|outputs| closed.map(|()| outputs))
+    ran.and_then(|agent_run| closed.map(|()| agent_run.output))
 }
 
 fn next_transition<'a>(step: &'a Step, outputs: Option<&Value>) -> Option<&'a Transition> {

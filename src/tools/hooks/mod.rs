@@ -1,10 +1,13 @@
 mod check_tool_inputs;
 pub mod inputs;
 mod limit_tool_calls;
+mod nullable;
+mod offer_plain_inputs;
 mod require_tool_calls;
 
 pub use check_tool_inputs::CheckToolInputs;
-pub use limit_tool_calls::LimitToolCalls;
+pub use limit_tool_calls::{Limit, LimitToolCalls};
+pub use offer_plain_inputs::offer_plain_inputs;
 pub use require_tool_calls::RequireToolCalls;
 
 use strands::Agent;

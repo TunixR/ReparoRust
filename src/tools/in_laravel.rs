@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use futures_util::{StreamExt, stream};
 use laravel::context::Context;
-use serde_json::Value;
 use strands::tools::{Tool, ToolContext, ToolStream};
 use strands::types::ToolSpec;
 
@@ -30,11 +29,7 @@ impl Tool for InLaravel {
     }
 
     fn tool_spec(&self) -> ToolSpec {
-        let mut spec = self.tool.tool_spec();
-        if let Some(schema) = &mut spec.input_schema {
-            leave_out_optional_null(schema);
-        }
-        spec
+        self.tool.tool_spec()
     }
 
     fn stream(&self, context: ToolContext) -> ToolStream {
@@ -46,26 +41,5 @@ impl Tool for InLaravel {
                 Some((item, running))
             })
         }))
-    }
-}
-
-fn leave_out_optional_null(schema: &mut Value) {
-    let required = schema.get("required").cloned().unwrap_or_default();
-    let is_required = |name: &str| {
-        let mut names = required.as_array().into_iter().flatten();
-        names.any(|required| required == name)
-    };
-    let inputs = schema.get_mut("properties").and_then(Value::as_object_mut);
-    for (name, rules) in inputs.into_iter().flatten() {
-        if is_required(name) {
-            continue;
-        }
-        let Some(types) = rules.get_mut("type").and_then(Value::as_array_mut) else {
-            continue;
-        };
-        types.retain(|name| name != "null");
-        if let [only] = types.as_slice() {
-            rules["type"] = only.clone();
-        }
     }
 }

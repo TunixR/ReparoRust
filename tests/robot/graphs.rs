@@ -208,10 +208,21 @@ async fn an_agent_of_a_later_step_disabled_during_a_recovery_ends_it_too(
     Ok(())
 }
 
+#[laravel::test]
+async fn an_agent_that_others_call_disabled_during_a_recovery_ends_it_too(
+    app: Application,
+) -> laravel::Result<()> {
+    let ended = disable_during_a_recovery(&app, "Invoice reader").await?;
+
+    assert_eq!(ended, stopped_before_repair("Invoice reader"));
+    Ok(())
+}
+
 async fn disable_during_a_recovery(app: &Application, agent: &str) -> laravel::Result<Value> {
     let key = support::add_robot_key(app, "invoices").await;
     make_graph_that_goes_round().await;
     support::add_step("check", json!({}), json!({}), None).await;
+    support::add_called_agent("Invoice reader", json!({}), None, 1).await;
     let mut provider = Provider::serve_every_model().await;
     let backend = support::serve(app).await;
     let robot = backend.open(&key).await;

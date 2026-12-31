@@ -2,7 +2,7 @@ use laravel::model::{HasMany, Relation, model};
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
 
-use super::{Agent, Step, Tool, ToolGrant, Transition};
+use super::{Agent, Step, ToolGrant, Transition};
 
 #[model]
 pub struct Graph {
@@ -31,30 +31,11 @@ impl Graph {
                     .with(
                         Step::agent
                             .with(Agent::model)
-                            .with(Agent::tool_grants.with(ToolGrant::tool)),
+                            .with(Agent::tool_grants.with(ToolGrant::tool))
+                            .with(Agent::agent_grants),
                     )
                     .with(Step::transitions.query(|query| query.order_by(Transition::priority))),
             )
-            .first()
-            .await
-    }
-
-    pub fn gone_tool(&self) -> Option<(&Agent, &Tool)> {
-        let agents = self.steps.iter().map(|step| &*step.agent);
-        agents
-            .flat_map(|agent| {
-                agent
-                    .tool_grants
-                    .iter()
-                    .map(move |grant| (agent, &*grant.tool))
-            })
-            .find(|(_, tool)| tool.gone_at.is_some())
-    }
-
-    pub async fn disabled_agent(&self) -> laravel::Result<Option<Agent>> {
-        let agents = self.steps.iter().map(|step| step.agent_id);
-        Agent::query()
-            .filter(Agent::id.is_in(agents) & Agent::enabled.eq(false))
             .first()
             .await
     }

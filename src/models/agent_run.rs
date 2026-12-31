@@ -8,7 +8,8 @@ use serde_json::Value;
 pub struct AgentRun {
     pub id: Uuid,
     pub recovery_id: Uuid,
-    pub step_run_id: Uuid,
+    pub step_run_id: Option<Uuid>,
+    pub parent_run_id: Option<Uuid>,
     pub agent_id: Uuid,
     pub inputs: Value,
     pub output: Option<Value>,

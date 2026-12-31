@@ -10,9 +10,9 @@ pub struct CheckToolInputs {
 }
 
 impl CheckToolInputs {
-    pub fn new<'a>(tools: impl IntoIterator<Item = &'a str>) -> Self {
+    pub fn new(tools: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self {
-            tools: tools.into_iter().map(str::to_owned).collect(),
+            tools: tools.into_iter().map(Into::into).collect(),
         }
     }
 
