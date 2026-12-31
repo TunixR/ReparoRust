@@ -11,7 +11,7 @@ use strands::hooks::{
 use strands::types::{ContentBlock, Role, ToolResultBlock, ToolResultContent, ToolResultStatus};
 use strands::{Agent, BoxError};
 
-use crate::models::{Message, Sender, ToolCall, ToolGrant};
+use crate::models::{Message, Sender, ToolCall};
 use crate::tools::hooks::around_tool_calls;
 
 #[derive(Clone)]
@@ -74,11 +74,10 @@ pub struct RecordToolCalls {
 }
 
 impl RecordToolCalls {
-    pub fn new(agent_run_id: Uuid, grants: &[ToolGrant]) -> Self {
-        let tools = grants.iter().map(|grant| grant.tool.name.clone());
+    pub fn new<'a>(agent_run_id: Uuid, tools: impl IntoIterator<Item = &'a str>) -> Self {
         Self {
             agent_run_id,
-            tools: Arc::new(tools.collect()),
+            tools: Arc::new(tools.into_iter().map(str::to_owned).collect()),
             running: Arc::default(),
             context: Context::current().expect("an agent runs in Laravel's context"),
         }

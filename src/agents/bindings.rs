@@ -24,6 +24,10 @@ impl Sources {
         })
     }
 
+    pub fn set_variables(&mut self, variables: Map<String, Value>) {
+        self.recovery["variables"] = Value::Object(variables);
+    }
+
     pub fn add(&mut self, step: &Step, outputs: Value) {
         self.outputs.retain(|(name, _)| *name != step.name);
         self.outputs.push((step.name.clone(), outputs));

@@ -1,25 +1,30 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use laravel::Error;
 use laravel::model::{create, update};
 use laravel::str::Uuid;
+use laravel::task;
 use serde_json::{Value, json};
-use strands::hooks::{AfterToolsEvent, BeforeToolsEvent, Hook};
-use strands::tools::{FunctionTool, Tool, ToolError};
+use strands::hooks::{AfterInvocationEvent, AfterToolsEvent, BeforeToolsEvent, Hook};
+use strands::tools::{FunctionTool, FunctionToolBuilder, Tool, ToolError};
 use strands::types::{ContentBlock, ToolResultContent};
 use strands::{BoxError, InvocationState};
 
 use super::action_definitions::RecoveryActionDefinition;
 use super::grounding::Grounding;
+use super::limits::Limits;
+use super::newest_images::KeepNewestImages;
 use super::observation::Observation;
+use super::own_tools;
 use crate::agents::behaviour::{Behaviour, Opening};
 use crate::models::{Agent, CoordinateSpace, PerformedAction};
 use crate::providers::clients::CallsPerReply;
 use crate::recovery::live::LiveRecovery;
 use crate::recovery::robot::RequestError;
 use crate::tools::hooks::CheckToolInputs;
+use crate::traces::recorder::RecordToolCalls;
 
-const FINISHED: &str = "finished";
 const COORDINATES: &str = "{{coordinates}}";
 
 #[derive(Clone)]
@@ -28,7 +33,10 @@ pub struct Acting(Arc<Run>);
 struct Run {
     agent_run_id: Uuid,
     prompt: String,
+    outputs: Option<Value>,
     space: CoordinateSpace,
+    max_images: usize,
+    observation_tags: bool,
     recovery: Arc<LiveRecovery>,
     progress: Mutex<Progress>,
 }
@@ -37,6 +45,8 @@ struct Run {
 struct Progress {
     seen: Seen,
     actions: Vec<Value>,
+    limits: Limits,
+    reply_was_usable: bool,
     finished: Option<Value>,
     broken: Option<Error>,
 }
@@ -48,8 +58,15 @@ struct Seen {
 }
 
 enum TurnError {
-    ForTheModel(String),
+    Unusable(String),
+    NotPerformed(String),
     EndsTheRun(Error),
+}
+
+impl Progress {
+    fn is_over(&self) -> bool {
+        self.finished.is_some() || self.limits.reached().is_some()
+    }
 }
 
 impl Acting {
@@ -67,24 +84,36 @@ impl Acting {
         Ok(Self(Arc::new(Run {
             agent_run_id,
             prompt: agent.prompt.clone(),
+            outputs: agent.outputs.clone(),
             space,
+            max_images: usize::try_from(agent.model.max_images)?,
+            observation_tags: agent.model.observation_tags,
             recovery,
             progress: Mutex::default(),
         })))
     }
 
-    fn action(&self, definition: &RecoveryActionDefinition) -> Arc<dyn Tool> {
+    fn tool<F>(
+        &self,
+        tool: FunctionToolBuilder,
+        turn: impl Fn(Self, Value) -> F + Send + Sync + 'static,
+    ) -> Arc<dyn Tool>
+    where
+        F: Future<Output = Result<Vec<ToolResultContent>, TurnError>> + Send + 'static,
+    {
         let acting = self.clone();
-        let schema = definition.schema_for_the_model();
-        let tool =
-            FunctionTool::builder(&definition.name, &definition.description).input_schema(schema);
-        let definition = Arc::new(definition.clone());
         Arc::new(tool.callback(move |inputs, _| {
-            let (acting, definition) = (acting.clone(), Arc::clone(&definition));
+            let acting = acting.clone();
+            let turn = turn(acting.clone(), inputs);
             async move {
-                match acting.take_turn(&definition, inputs).await {
+                let taken = turn.await;
+                let usable = !matches!(taken, Err(TurnError::Unusable(_)));
+                acting.progress().reply_was_usable = usable;
+                match taken {
                     Ok(content) => Ok(serde_json::to_value(content)?),
-                    Err(TurnError::ForTheModel(reason)) => Err(ToolError::msg(reason)),
+                    Err(TurnError::Unusable(reason) | TurnError::NotPerformed(reason)) => {
+                        Err(ToolError::msg(reason))
+                    }
                     Err(TurnError::EndsTheRun(error)) => {
                         let told = ToolError::msg(&error);
                         acting.progress().broken = Some(error);
@@ -95,32 +124,41 @@ impl Acting {
         }))
     }
 
-    fn finished(&self) -> Arc<dyn Tool> {
-        let acting = self.clone();
-        let schema = json!({
-            "type": "object",
-            "properties": {
-                "goal_reached": {
-                    "type": "boolean",
-                    "description": "True if the task's goal was reached, false if it cannot be"
-                },
-                "summary": {"type": "string", "description": "What was done, and what the UI shows now"}
-            },
-            "required": ["goal_reached", "summary"],
-            "additionalProperties": false
-        });
-        let tool = FunctionTool::builder(
-            FINISHED,
-            "End the work on the UI. Call it when the task's goal is reached, or when it clearly \
-             cannot be reached.",
-        );
-        Arc::new(tool.input_schema(schema).callback(move |report, _| {
-            acting.progress().finished = Some(report);
-            async { Ok("The run is finished.".into()) }
-        }))
+    fn action(&self, definition: &RecoveryActionDefinition) -> Arc<dyn Tool> {
+        let tool = FunctionTool::builder(&definition.name, &definition.description)
+            .input_schema(definition.schema_for_the_model());
+        let definition = Arc::new(definition.clone());
+        self.tool(tool, move |acting, inputs| {
+            let definition = Arc::clone(&definition);
+            async move { acting.perform(&definition, inputs).await }
+        })
     }
 
-    async fn take_turn(
+    async fn finish(self, report: Value) -> Result<Vec<ToolResultContent>, TurnError> {
+        self.progress().finished = Some(report);
+        Ok(vec![ToolResultContent::text("The run is finished.")])
+    }
+
+    async fn alter_variable(self, inputs: Value) -> Result<Vec<ToolResultContent>, TurnError> {
+        let name = inputs["name"].as_str().expect("a checked name is a text");
+        let recovery = &self.0.recovery;
+        let value = recovery
+            .alter_variable(name, inputs["value"].clone())
+            .map_err(TurnError::Unusable)?;
+        Ok(vec![ToolResultContent::text(format!(
+            "The Variable `{name}` is now {value}."
+        ))])
+    }
+
+    async fn wait(self, inputs: Value) -> Result<Vec<ToolResultContent>, TurnError> {
+        let seconds = inputs["seconds"]
+            .as_f64()
+            .expect("checked seconds are a number");
+        task::sleep(Duration::from_secs_f64(seconds)).await;
+        self.look_after(own_tools::WAIT).await
+    }
+
+    async fn perform(
         &self,
         definition: &RecoveryActionDefinition,
         model_inputs: Value,
@@ -128,7 +166,7 @@ impl Acting {
         let seen = self.progress().seen.clone();
         let robot_inputs = definition
             .read_call(model_inputs.clone(), seen.grounding)
-            .map_err(TurnError::ForTheModel)?;
+            .map_err(TurnError::Unusable)?;
         let mut action = create!(PerformedAction {
             agent_run_id: self.0.agent_run_id,
             name: &definition.name,
@@ -146,7 +184,11 @@ impl Acting {
             .await;
         let worked = answered.as_ref().ok().map(|performed| performed.worked);
         let reported = json!({"name": definition.name, "worked": worked});
-        self.progress().actions.push(reported);
+        {
+            let mut progress = self.progress();
+            progress.actions.push(reported);
+            progress.limits.count_action(worked == Some(true));
+        }
         let performed = answered?;
         update!(action {
             worked,
@@ -155,15 +197,24 @@ impl Acting {
         .await?;
         if !performed.worked {
             let reason = performed.error;
-            return Err(TurnError::ForTheModel(
+            return Err(TurnError::NotPerformed(
                 reason.unwrap_or_else(|| "The Robot gave no reason".into()),
             ));
         }
+        self.look_after(&definition.name).await
+    }
+
+    async fn look_after(&self, tool: &str) -> Result<Vec<ToolResultContent>, TurnError> {
         match self.observe().await {
+            Ok(observation) if self.0.observation_tags => {
+                let mut content = vec![ToolResultContent::text("<observation>")];
+                content.extend(observation.into_content::<ToolResultContent>());
+                content.push(ToolResultContent::text("</observation>"));
+                Ok(content)
+            }
             Ok(observation) => Ok(observation.into_content()),
             Err(RequestError::WrongAnswer(reason)) => Ok(vec![ToolResultContent::text(format!(
-                "`{}` worked, but what the UI shows now is unknown: {reason}",
-                definition.name
+                "`{tool}` worked, but what the UI shows now is unknown: {reason}"
             ))]),
             Err(lost) => Err(lost.into()),
         }
@@ -197,13 +248,22 @@ impl Behaviour for Acting {
     fn tools(&self) -> laravel::Result<Vec<Arc<dyn Tool>>> {
         let definitions = self.0.recovery.recovery_actions.iter();
         let actions = definitions.map(|definition| self.action(definition));
-        Ok(actions.chain([self.finished()]).collect())
+        let outputs = self.0.outputs.as_ref();
+        let own = [
+            self.tool(own_tools::finished(outputs), Self::finish),
+            self.tool(own_tools::alter_variable(), Self::alter_variable),
+            self.tool(own_tools::wait(), Self::wait),
+        ];
+        Ok(actions.chain(own).collect())
     }
 
     fn register_hooks(&self, conversation: &strands::Agent) {
-        CheckToolInputs::new([FINISHED]).register(conversation);
+        RecordToolCalls::new(self.0.agent_run_id, own_tools::NAMES).register(conversation);
+        CheckToolInputs::new(own_tools::NAMES).register(conversation);
+        KeepNewestImages::new(self.0.max_images).register(conversation);
         conversation.add_hook_impl::<BeforeToolsEvent<'_>>(self.clone());
         conversation.add_hook_impl::<AfterToolsEvent<'_>>(self.clone());
+        conversation.add_hook_impl::<AfterInvocationEvent<'_>>(self.clone());
     }
 
     async fn opening(&self) -> laravel::Result<Opening> {
@@ -222,11 +282,17 @@ impl Behaviour for Acting {
         _: InvocationState,
     ) -> laravel::Result<Option<Value>> {
         let mut progress = self.progress();
-        let actions = std::mem::take(&mut progress.actions);
-        let mut report = progress.finished.take().unwrap_or_else(
-            || json!({"goal_reached": false, "summary": "Stopped without calling `finished`."}),
-        );
-        report["actions"] = actions.into();
+        let mut report = progress.finished.take().unwrap_or_else(|| {
+            let limit = progress.limits.reached();
+            let limit = limit.expect("a run that isn't finished ends at a limit");
+            let summary = format!("Stopped without calling `finished`: {limit}.");
+            json!({"goal_reached": false, "summary": summary})
+        });
+        let arguments = report.as_object_mut().expect("checked arguments");
+        for (name, _) in own_tools::declared(self.0.outputs.as_ref()) {
+            arguments.entry(name).or_insert(Value::Null);
+        }
+        report["actions"] = std::mem::take(&mut progress.actions).into();
         Ok(Some(report))
     }
 }
@@ -240,7 +306,7 @@ impl From<Error> for TurnError {
 impl From<RequestError> for TurnError {
     fn from(error: RequestError) -> Self {
         match error {
-            RequestError::WrongAnswer(_) => Self::ForTheModel(error.to_string()),
+            RequestError::WrongAnswer(_) => Self::NotPerformed(error.to_string()),
             RequestError::RobotLost => Self::EndsTheRun(error.into()),
         }
     }
@@ -267,7 +333,27 @@ impl<'a> Hook<AfterToolsEvent<'a>> for Acting {
         if let Some(error) = progress.broken.take() {
             return Err(error.into());
         }
-        event.set_end_turn(progress.finished.is_some());
+        let usable = std::mem::take(&mut progress.reply_was_usable);
+        progress.limits.count_reply(usable);
+        event.set_end_turn(progress.is_over());
+        Ok(())
+    }
+}
+
+#[strands::async_trait]
+impl<'a> Hook<AfterInvocationEvent<'a>> for Acting {
+    async fn handle(&self, event: &mut AfterInvocationEvent<'a>) -> Result<(), BoxError> {
+        let mut progress = self.progress();
+        if progress.is_over() {
+            return Ok(());
+        }
+        progress.limits.count_reply(false);
+        if !progress.is_over() {
+            event.set_resume(
+                "Nothing was performed: every reply must call one tool. Call `finished` if the \
+                 work on the UI is over.",
+            );
+        }
         Ok(())
     }
 }

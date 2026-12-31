@@ -30,7 +30,7 @@ pub async fn reach(
     .await?;
     let live = Arc::new(LiveRecovery::new(&recovery, robot));
     let ran = graph_runner::run(graph, &mut graph_run, &recovery, &live).await;
-    let done = |conclusion| Answer::done(&recovery, conclusion);
+    let done = |conclusion| Answer::done(&live, conclusion);
     let (status, failure_reason, answer) = match ran {
         Ok(Ok(outputs)) => match claimed(outputs.as_ref(), &live) {
             Ok(conclusion) => (RunStatus::Completed, None, done(conclusion)),

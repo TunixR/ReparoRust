@@ -7,9 +7,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::grounding::Grounding;
+use super::own_tools;
 use crate::tools::hooks::inputs;
+use crate::tools::registry;
 
-const RESERVED_NAMES: [&str; 4] = ["finished", "alter_variable", "set_continuation", "wait"];
 const LONGEST_NAME: usize = 64;
 
 static INPUT_SCHEMA_RULES: LazyLock<Validator> = LazyLock::new(|| {
@@ -124,7 +125,7 @@ fn check_definition<'a>(
             "the name must be 1 to {LONGEST_NAME} characters long, and contain only letters, numbers, and `_`/`-`"
         ));
     }
-    if RESERVED_NAMES.contains(&name) {
+    if registry::tool(name).is_ok() || own_tools::NAMES.contains(&name) {
         return Err("the name is one of the backend's own tools".into());
     }
     if !seen.insert(name) {

@@ -66,6 +66,7 @@ pub async fn run(
         if let Some(outputs) = outputs {
             sources.add(step, outputs);
         }
+        sources.set_variables(live.variables());
         condition = transition.condition.as_ref();
         step = graph
             .steps
