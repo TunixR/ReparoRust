@@ -42,6 +42,15 @@ pub async fn soon<T>(awaited: impl Future<Output = T>) -> T {
         .expect("the backend is not that slow")
 }
 
+pub async fn until_requested(model: &MockModel, times: usize) {
+    soon(async {
+        while model.requests().len() < times {
+            laravel::task::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+}
+
 pub async fn pass(time: Duration) {
     tokio::time::pause();
     tokio::time::advance(time).await;

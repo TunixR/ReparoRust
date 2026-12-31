@@ -188,7 +188,7 @@ async fn an_abort_ends_the_wait_before_a_model_is_asked_again(
     let model = MockModel::from_turns([throttled(), throttled(), support::finish(true, "Done.")]);
     let mut robot = ui.hand_over(&model).await;
     robot.show(None, screenshot()).await;
-    until_requested(&model).await;
+    support::until_requested(&model, 1).await;
 
     robot.abort(json!({"error_code": 7})).await;
 
@@ -345,16 +345,7 @@ async fn once_ended() -> laravel::Result<Value> {
     .await
 }
 
-async fn until_requested(model: &MockModel) {
-    support::soon(async {
-        while model.requests().is_empty() {
-            laravel::task::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await;
-}
-
-async fn on_record() -> laravel::Result<Value> {
+pub async fn on_record() -> laravel::Result<Value> {
     let record = db::query!(
         "SELECT jsonb_build_object( \
              'ended_by_robot', recoveries.ended_by_robot, \

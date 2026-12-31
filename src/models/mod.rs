@@ -18,7 +18,7 @@ pub use agent::{Agent, AgentType};
 pub use agent_run::AgentRun;
 pub use graph::Graph;
 pub use graph_run::{GraphRun, RunStatus};
-pub use language_model::{CoordinateSpace, LanguageModel};
+pub use language_model::{CoordinateSpace, LanguageModel, Provider};
 pub use message::{Message, Sender};
 pub use performed_action::PerformedAction;
 pub use recovery::Recovery;
