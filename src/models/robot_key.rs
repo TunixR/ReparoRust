@@ -7,6 +7,7 @@ pub struct RobotKey {
     pub id: Uuid,
     pub name: String,
     pub description: String,
+    #[serde(skip)]
     pub digest: String,
     pub last_four: String,
     #[default]
