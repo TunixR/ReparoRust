@@ -6,7 +6,7 @@ use strands::{InvocationState, InvokeOptions};
 
 use super::behaviour::{Behaviour, Opening};
 use super::called_agents::Caller;
-use crate::models::{Agent, ToolGrant};
+use crate::models::Agent;
 use crate::providers::clients::CallsPerReply;
 use crate::tools::hooks::{CheckToolInputs, Limit, LimitToolCalls, RequireToolCalls};
 use crate::tools::registry;
@@ -25,27 +25,23 @@ impl<'a> Reasoning<'a> {
         Self { agent, caller }
     }
 
-    fn limits(&self) -> impl Iterator<Item = (String, Limit)> {
-        let of_a_tool = |grant: &ToolGrant| {
+    fn limits(&self) -> Vec<(String, Limit)> {
+        let tools = self.agent.tool_grants.iter().map(|grant| {
             let limit = Limit {
                 most: grant.max_calls,
-                failures_count: false,
+                counts_failures: false,
             };
             (grant.tool.name.clone(), limit)
-        };
+        });
         let called = self.caller.called_agents(&self.agent.agent_grants);
-        let of_agents = called.map(|(agent, most)| {
+        let agents = called.map(|(agent, most)| {
             let limit = Limit {
                 most,
-                failures_count: true,
+                counts_failures: true,
             };
             (agent.name().to_owned(), limit)
         });
-        self.agent
-            .tool_grants
-            .iter()
-            .map(of_a_tool)
-            .chain(of_agents)
+        tools.chain(agents).collect()
     }
 }
 
@@ -67,10 +63,11 @@ impl Behaviour for Reasoning<'_> {
         let grants = &self.agent.tool_grants;
         let tools = grants.iter().map(|grant| grant.tool.name.as_str());
         RecordToolCalls::new(self.caller.run_id, tools).register(conversation);
-        let granted = self.limits().map(|(name, _)| name);
-        let written = granted.chain([STRUCTURED_OUTPUT_TOOL_NAME.to_owned()]);
+        let limits = self.limits();
+        let granted = limits.iter().map(|(name, _)| name.as_str());
+        let written = granted.chain([STRUCTURED_OUTPUT_TOOL_NAME]);
         CheckToolInputs::new(written).register(conversation);
-        LimitToolCalls::new(self.limits()).register(conversation);
+        LimitToolCalls::new(limits).register(conversation);
         RequireToolCalls::new(grants).register(conversation);
     }
 

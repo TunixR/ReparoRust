@@ -106,8 +106,12 @@ impl Robot {
         self.socket.send(message).await.expect("the frame is sent");
     }
 
-    pub async fn hand_over(mut self, payload: &Value) -> Ending {
+    pub async fn start(&mut self, payload: &Value) {
         self.send(Message::text(payload.to_string())).await;
+    }
+
+    pub async fn hand_over(mut self, payload: &Value) -> Ending {
+        self.start(payload).await;
         self.ending().await
     }
 

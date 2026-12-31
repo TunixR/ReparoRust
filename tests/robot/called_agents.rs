@@ -7,10 +7,9 @@ use serde_json::{Value, json};
 use strands::ModelError;
 use strands::models::streaming::Usage;
 use strands::testing::{MockModel, MockTurn};
-use tokio_tungstenite::tungstenite::Message;
 
 use crate::support::{self, Robot};
-use crate::ui::{click, latest_report, refusal, screenshot};
+use crate::ui::{Ui, click, latest_report, refusal, screenshot};
 
 fn invoice() -> Value {
     json!({
@@ -166,7 +165,7 @@ async fn a_nullable_input_is_offered_as_optional_and_reaches_the_called_agent_as
         support::call(
             "invoice_reader",
             "read-2",
-            json!({"amount": "12", "lines": "[1, 2]"}),
+            json!({"amount": "12", "currency": null, "lines": "[1, 2]"}),
         ),
         MockTurn::text("It says 12."),
         MockTurn::text("The amount is there."),
@@ -266,9 +265,7 @@ async fn a_called_agent_that_acts_on_the_ui_also_returns_its_messages_and_the_va
     ]);
     use_model(&app, model.clone());
     let mut robot = support::serve(&app).await.open(&key).await;
-    robot
-        .send(Message::text(support::payload().to_string()))
-        .await;
+    robot.start(&support::payload()).await;
 
     robot.show(Some("a form"), screenshot()).await;
     robot.perform(None).await;
@@ -372,9 +369,7 @@ async fn robot_while_a_called_agent_reports(
     ]);
     use_model(app, model.clone());
     let mut robot = support::serve(app).await.open(&key).await;
-    robot
-        .send(Message::text(support::payload().to_string()))
-        .await;
+    robot.start(&support::payload()).await;
     support::until_requested(&model, 3).await;
     Ok(robot)
 }
@@ -418,4 +413,79 @@ async fn the_deadline_of_a_step_ends_a_called_agent_and_its_caller_with_what_eac
 
     assert_eq!(ending.message["code"], "INTERNAL_ERROR");
     assert_both_runs_closed_with_their_cost().await
+}
+
+#[laravel::test]
+async fn a_called_agent_that_says_nothing_still_answers_its_caller(app: Application) {
+    let key = support::add_robot_key(&app, "invoices").await;
+    support::make_recovery_graph().await;
+    support::add_called_agent("Reader", json!({"type": "object"}), None, 1).await;
+    let model = MockModel::from_turns([
+        support::call("reader", "read-1", json!({})),
+        MockTurn::text(""),
+        MockTurn::text("I go on."),
+    ]);
+    use_model(&app, model.clone());
+
+    let ending = support::hand_over(&app, &key, &support::payload()).await;
+
+    assert_eq!(ending.message["type"], "done", "{}", ending.message);
+    assert_eq!(
+        support::last_message(&model, 2)[0]["toolResult"]["content"],
+        json!([{"text": "The agent ended without saying anything."}])
+    );
+}
+
+#[laravel::test]
+async fn a_called_agent_that_reparo_cant_run_ends_the_recovery(
+    app: Application,
+) -> laravel::Result<()> {
+    let key = support::add_robot_key(&app, "invoices").await;
+    support::make_recovery_graph().await;
+    support::add_called_agent("Clicker", json!({"type": "object"}), None, 1).await;
+    db::query!("UPDATE agents SET type = 'acts_on_ui' WHERE name = 'Clicker'")
+        .statement()
+        .await?;
+    let model = MockModel::from_turns([
+        support::call("clicker", "clicker-1", json!({})),
+        MockTurn::text("Never asked for."),
+    ]);
+    use_model(&app, model.clone());
+
+    let ending = support::hand_over(&app, &key, &support::payload()).await;
+
+    assert_eq!(ending.message["code"], "INTERNAL_ERROR");
+    assert_eq!(model.requests().len(), 1);
+    let kept = db::query!(
+        "SELECT jsonb_build_array(failure_reason, \
+             (SELECT count(*) FROM agent_runs WHERE ended_at IS NOT NULL)) FROM graph_runs"
+    )
+    .scalar::<Value>()
+    .await?;
+    let reason = "The agent `Clicker` acts on the UI, and its Model `small-text` has no \
+                  coordinate space";
+    assert_eq!(kept, Some(json!([reason, 2])));
+    Ok(())
+}
+
+#[laravel::test]
+async fn what_an_agent_that_acts_on_the_ui_was_granted_changes_nothing(
+    app: Application,
+) -> laravel::Result<()> {
+    let ui = Ui::set_up(&app).await;
+    support::add_called_agent("Reader", json!({"type": "object"}), None, 1).await;
+    support::grant_tool("Recovery Inferer", "set_continuation", 1, false).await;
+    db::query!("UPDATE tools SET gone_at = now()")
+        .statement()
+        .await?;
+    db::query!("UPDATE agents SET enabled = false WHERE name = 'Reader'")
+        .statement()
+        .await?;
+    let model = MockModel::from_turns([support::finish(true, "Repaired.")]);
+    let mut robot = ui.hand_over(&model).await;
+
+    robot.show(Some("a form"), None).await;
+
+    assert_eq!(robot.ending().await.message["type"], "done");
+    Ok(())
 }

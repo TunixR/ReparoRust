@@ -4,7 +4,6 @@ use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 use strands::testing::{MockModel, MockTurn};
-use tokio_tungstenite::tungstenite::Message;
 
 use crate::acting::actions_on_record;
 use crate::provider::Provider;
@@ -57,9 +56,7 @@ async fn an_abort_stops_the_call_for_an_agents_report_too(app: Application) -> l
     let backend = support::serve(&app).await;
     let mut provider = Provider::serve_every_model().await;
     let mut robot = backend.open(&key).await;
-    robot
-        .send(Message::text(support::payload().to_string()))
-        .await;
+    robot.start(&support::payload()).await;
     provider.request().await.1.text("The Pay button is gone.");
     let (_, reporting) = provider.request().await;
 

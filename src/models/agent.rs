@@ -1,4 +1,5 @@
-use laravel::model::{BelongsTo, HasMany, model};
+use laravel::db::Builder;
+use laravel::model::{BelongsTo, HasMany, Relation, model};
 use laravel::prelude::*;
 use laravel::str::Uuid;
 use laravel::time::Timestamp;
@@ -37,4 +38,17 @@ pub struct Agent {
     pub agent_grants: HasMany<AgentGrant>,
     pub created_at: Option<Timestamp>,
     pub updated_at: Option<Timestamp>,
+}
+
+impl Agent {
+    pub fn ready_to_run(query: Builder<Self>) -> Builder<Self> {
+        query
+            .with(Self::model)
+            .with(Self::tool_grants.with(ToolGrant::tool))
+            .with(Self::agent_grants)
+    }
+
+    pub fn uses_its_grants(&self) -> bool {
+        self.r#type == AgentType::Reasons
+    }
 }

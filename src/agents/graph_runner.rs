@@ -4,7 +4,7 @@ use laravel::Error;
 use laravel::model::{create, update};
 use serde_json::Value;
 
-use super::agent_runner::{RunContext, RunOf};
+use super::agent_runner::{Parent, RunContext};
 use super::bindings::Sources;
 use super::deadlines::{DeadlinePassed, Deadlines};
 use super::recovery_graph::RecoveryGraph;
@@ -98,9 +98,9 @@ async fn run_step(
     sources: &Sources,
     context: &RunContext,
 ) -> laravel::Result<Option<Value>> {
-    let of = RunOf::Step(step_run.id);
+    let parent = Parent::Step(step_run.id);
     let ran = match sources.bind(step) {
-        Ok(inputs) => agent_runner::run(&step.agent, inputs, of, context).await,
+        Ok(inputs) => agent_runner::run(&step.agent, inputs, parent, context).await,
         Err(error) => Err(error),
     };
     let status = match ran {

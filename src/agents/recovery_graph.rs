@@ -1,11 +1,10 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use laravel::model::Relation;
 use laravel::str::Uuid;
 use serde_json::Value;
 
-use crate::models::{Agent, Graph, Tool, ToolGrant};
+use crate::models::{Agent, Graph, Tool};
 
 pub type CalledAgents = BTreeMap<Uuid, Arc<Agent>>;
 
@@ -34,7 +33,8 @@ impl RecoveryGraph {
     }
 
     pub fn gone_tool(&self) -> Option<(&Agent, &Tool)> {
-        let mut granted = self.agents().flat_map(|agent| {
+        let using = self.agents().filter(|agent| agent.uses_its_grants());
+        let mut granted = using.flat_map(|agent| {
             let grants = agent.tool_grants.iter();
             grants.map(move |grant| (agent, &*grant.tool))
         });
@@ -62,9 +62,7 @@ async fn called_from(graph: &Graph) -> laravel::Result<CalledAgents> {
     while !wanted.is_empty() {
         let found = Agent::query()
             .filter(Agent::id.is_in(wanted))
-            .with(Agent::model)
-            .with(Agent::tool_grants.with(ToolGrant::tool))
-            .with(Agent::agent_grants)
+            .scope(Agent::ready_to_run)
             .get()
             .await?;
         wanted = found.iter().flat_map(called_by).collect();
@@ -75,5 +73,7 @@ async fn called_from(graph: &Graph) -> laravel::Result<CalledAgents> {
 }
 
 fn called_by(agent: &Agent) -> impl Iterator<Item = Uuid> {
-    agent.agent_grants.iter().map(|grant| grant.called_agent_id)
+    let grants = agent.agent_grants.iter();
+    let used = grants.filter(|_| agent.uses_its_grants());
+    used.map(|grant| grant.called_agent_id)
 }

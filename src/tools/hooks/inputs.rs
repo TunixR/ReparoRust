@@ -30,8 +30,9 @@ pub fn check(schema: &Value, inputs: Value) -> Result<Value, String> {
     let required = schema["required"].as_array();
     let is_required = |name: &str| required.is_some_and(|names| names.iter().any(|n| n == name));
     for (name, rules) in schema["properties"].as_object().into_iter().flatten() {
-        let unwanted_null = |value: &Value| value.is_null() && !is_required(name);
-        if !is_nullable(rules) && inputs.get(name).is_some_and(unwanted_null) {
+        let is_optional = rules.get("default").is_some() || !is_required(name);
+        let left_out = is_optional && inputs.get(name).is_some_and(Value::is_null);
+        if left_out && !is_nullable(rules) {
             inputs.remove(name);
         }
         let read = match inputs.get(name) {

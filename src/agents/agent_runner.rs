@@ -11,6 +11,7 @@ use strands::models::streaming::Usage;
 use strands::tools::ToolExecutorStrategy;
 use strands::types::ContentBlock;
 use strands::{InvocationState, InvokeOptions};
+use tokio::select;
 
 use super::behaviour::Behaviour;
 use super::called_agents::{Caller, Calls};
@@ -33,7 +34,7 @@ pub struct RunContext {
     pub deadline: Deadline,
 }
 
-pub enum RunOf {
+pub enum Parent {
     Step(Uuid),
     Caller(Uuid),
 }
@@ -41,12 +42,12 @@ pub enum RunOf {
 pub async fn run(
     agent: &Agent,
     inputs: Value,
-    of: RunOf,
+    parent: Parent,
     context: &RunContext,
 ) -> laravel::Result<AgentRun> {
-    let (step_run_id, parent_run_id) = match of {
-        RunOf::Step(id) => (Some(id), None),
-        RunOf::Caller(id) => (None, Some(id)),
+    let (step_run_id, parent_run_id) = match parent {
+        Parent::Step(id) => (Some(id), None),
+        Parent::Caller(id) => (None, Some(id)),
     };
     let mut agent_run = create!(AgentRun {
         recovery_id: context.recovery.id,
@@ -88,16 +89,24 @@ async fn answer(
     let RunContext {
         recovery, deadline, ..
     } = context;
+    let (calls, mut faults) = Calls::one_at_a_time();
     let caller = Caller {
         run_id: agent_run.id,
         context: context.clone(),
-        calls: Calls::one_at_a_time(),
+        calls,
     };
     let (behaviour, mut conversation) = match open_conversation(agent, &caller).await {
         Ok(opened) => opened,
         Err(error) => return (Err(error), Usage::default()),
     };
     let conversing = converse(&mut conversation, behaviour.as_ref(), agent_run, recovery);
+    let conversing = async {
+        select! {
+            biased;
+            Some(fault) = faults.recv() => Err(fault),
+            answered = conversing => answered,
+        }
+    };
     let answered = recovery
         .robot
         .until_cancelled(deadline.within(conversing))

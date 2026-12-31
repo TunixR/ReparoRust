@@ -30,26 +30,23 @@ impl Deadlines {
     }
 
     pub fn start_step(&self) -> laravel::Result<Deadline> {
-        let step = self.step.map(|seconds| {
-            let passed = DeadlinePassed::Step(seconds);
-            (Instant::now(), seconds, passed)
-        });
-        let recovery = self.recovery.map(|seconds| {
-            let passed = DeadlinePassed::Recovery(seconds);
-            (self.started, seconds, passed)
-        });
-        let mut nearest = None;
-        for (started, seconds, passed) in step.into_iter().chain(recovery) {
-            let after = Duration::try_from_secs_f64(seconds)?;
-            let Some(at) = started.checked_add(after) else {
-                continue;
-            };
-            if nearest.is_none_or(|(nearest, _)| at < nearest) {
-                nearest = Some((at, passed));
-            }
-        }
+        let step = ends_at(Instant::now(), self.step, DeadlinePassed::Step)?;
+        let recovery = ends_at(self.started, self.recovery, DeadlinePassed::Recovery)?;
+        let nearest = step.into_iter().chain(recovery).min_by_key(|(at, _)| *at);
         Ok(Deadline(nearest))
     }
+}
+
+fn ends_at(
+    started: Instant,
+    seconds: Option<f64>,
+    passed: fn(f64) -> DeadlinePassed,
+) -> laravel::Result<Option<(Instant, DeadlinePassed)>> {
+    let Some(seconds) = seconds else {
+        return Ok(None);
+    };
+    let at = started.checked_add(Duration::try_from_secs_f64(seconds)?);
+    Ok(at.map(|at| (at, passed(seconds))))
 }
 
 impl Deadline {

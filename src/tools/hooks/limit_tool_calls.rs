@@ -9,7 +9,7 @@ use super::around_tool_calls;
 
 pub struct Limit {
     pub most: i32,
-    pub failures_count: bool,
+    pub counts_failures: bool,
 }
 
 #[derive(Clone)]
@@ -58,7 +58,7 @@ impl Hook<AfterToolCallEvent> for LimitToolCalls {
         };
         let worked = event.result().status == ToolResultStatus::Success;
         let failed = event.error().is_some();
-        if worked || (failed && limit.failures_count) {
+        if worked || (failed && limit.counts_failures) {
             let mut counted = self.counted.lock().unwrap_or_else(PoisonError::into_inner);
             *counted.entry(name.clone()).or_default() += 1;
         }

@@ -5,10 +5,13 @@ use laravel::task;
 use serde_json::Value;
 use strands::tools::{Tool, ToolContext, ToolError, ToolStream};
 use strands::types::{ContentBlock, ToolResultBlock, ToolResultContent, ToolSpec};
-use tokio::sync::{AcquireError, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{AcquireError, OwnedSemaphorePermit, Semaphore, mpsc};
 
-use super::agent_runner::{self, RunContext, RunOf};
+use super::agent_runner::{self, Parent, RunContext};
 use crate::models::{Agent, AgentGrant, AgentRun, AgentType, Message, Sender};
+use crate::recovery::robot::RequestError;
+
+const SAID_NOTHING: &str = "The agent ended without saying anything.";
 
 #[derive(Clone)]
 pub struct Caller {
@@ -18,7 +21,10 @@ pub struct Caller {
 }
 
 #[derive(Clone)]
-pub struct Calls(Arc<Semaphore>);
+pub struct Calls {
+    turn: Arc<Semaphore>,
+    faults: mpsc::Sender<laravel::Error>,
+}
 
 pub struct CalledAgent {
     agent: Arc<Agent>,
@@ -27,17 +33,23 @@ pub struct CalledAgent {
 }
 
 impl Calls {
-    pub fn one_at_a_time() -> Self {
-        Self(Arc::new(Semaphore::new(1)))
+    pub fn one_at_a_time() -> (Self, mpsc::Receiver<laravel::Error>) {
+        let (faults, first_fault) = mpsc::channel(1);
+        let turn = Arc::new(Semaphore::new(1));
+        (Self { turn, faults }, first_fault)
     }
 
     pub async fn end(&self) {
-        let _ended = self.0.acquire().await;
-        self.0.close();
+        let _ended = self.turn.acquire().await;
+        self.turn.close();
     }
 
     async fn begin(&self) -> Result<OwnedSemaphorePermit, AcquireError> {
-        Arc::clone(&self.0).acquire_owned().await
+        Arc::clone(&self.turn).acquire_owned().await
+    }
+
+    fn end_the_caller(&self, fault: laravel::Error) {
+        self.faults.try_send(fault).ok();
     }
 }
 
@@ -59,14 +71,9 @@ impl Caller {
 }
 
 fn tool_name(agent: &str) -> String {
-    let characters = agent.chars().map(|character| {
-        if character.is_ascii_alphanumeric() {
-            character.to_ascii_lowercase()
-        } else {
-            '_'
-        }
-    });
-    characters.collect()
+    agent
+        .to_ascii_lowercase()
+        .replace(|character: char| !character.is_ascii_alphanumeric(), "_")
 }
 
 impl Tool for CalledAgent {
@@ -84,13 +91,28 @@ impl Tool for CalledAgent {
 
     fn stream(&self, context: ToolContext) -> ToolStream {
         let call = context.tool_use().clone();
+        let calls = self.caller.calls.clone();
         let answering = run_to_its_end(Arc::clone(&self.agent), call.input, self.caller.clone());
         ToolStream::from_future(async move {
             match answering.await {
                 Ok(answer) => ToolResultBlock::success(call.tool_use_id, vec![answer]).into(),
-                Err(error) => ToolError::msg(error).into_outcome(call.tool_use_id),
+                Err(error) => {
+                    let told = ToolError::msg(&error);
+                    if !is_the_agents_own(&error) {
+                        calls.end_the_caller(error);
+                    }
+                    told.into_outcome(call.tool_use_id)
+                }
             }
         })
+    }
+}
+
+fn is_the_agents_own(error: &laravel::Error) -> bool {
+    use strands::Error::{Other, ToolValidation};
+    match error.downcast_ref() {
+        Some(failed) => !matches!(failed, Other(_) | ToolValidation(_)),
+        None => error.downcast_ref::<RequestError>().is_some(),
     }
 }
 
@@ -101,8 +123,8 @@ async fn run_to_its_end(
 ) -> laravel::Result<ToolResultContent> {
     let call = caller.calls.begin().await?;
     let running = task::spawn(async move {
-        let of = RunOf::Caller(caller.run_id);
-        let ran = agent_runner::run(&agent, inputs, of, &caller.context).await;
+        let parent = Parent::Caller(caller.run_id);
+        let ran = agent_runner::run(&agent, inputs, parent, &caller.context).await;
         drop(call);
         answer(&agent, ran?, &caller.context).await
     });
@@ -124,7 +146,11 @@ async fn answer(
     let last = messages_of_the_model(run.id).await?.pop();
     let blocks: Vec<ContentBlock> = serde_json::from_value(last.unwrap_or_default())?;
     let texts: Vec<_> = blocks.iter().filter_map(ContentBlock::as_text).collect();
-    Ok(ToolResultContent::text(texts.join("\n")))
+    let said = texts.join("\n");
+    if said.is_empty() {
+        return Ok(ToolResultContent::text(SAID_NOTHING));
+    }
+    Ok(ToolResultContent::text(said))
 }
 
 async fn messages_of_the_model(agent_run_id: Uuid) -> laravel::Result<Vec<Value>> {
