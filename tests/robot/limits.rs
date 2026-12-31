@@ -1,5 +1,6 @@
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
+use strands::ContextWindowOverflowError;
 use strands::testing::{MockModel, MockTurn};
 
 use crate::support;
@@ -152,6 +153,49 @@ async fn an_agent_told_to_go_on_after_a_long_run_still_has_its_whole_conversatio
     assert!(messages[0].text().contains("task: Press Pay"));
     let sent = serde_json::to_string(messages).unwrap();
     assert_eq!(sent.matches(r#""image":"#).count(), 5);
+}
+
+#[laravel::test]
+async fn a_conversation_too_long_for_its_model_is_shortened_and_stays_whole_on_record(
+    app: Application,
+) -> laravel::Result<()> {
+    let ui = Ui::set_up(&app).await;
+    let too_long =
+        || MockTurn::error(|| ContextWindowOverflowError::new("context_length_exceeded").into());
+    let model = MockModel::from_turns([
+        click("click-1", 1, 1),
+        click("click-2", 2, 2),
+        click("click-3", 3, 3),
+        too_long(),
+        too_long(),
+        too_long(),
+        too_long(),
+        support::finish(true, "Repaired."),
+    ]);
+    let mut robot = ui.hand_over(&model).await;
+
+    let long_text = "a long form ".repeat(500);
+    robot.show(Some("a form"), screenshot()).await;
+    for _ in 1..=3 {
+        robot.perform(None).await;
+        robot.show(Some(&long_text), screenshot()).await;
+    }
+
+    assert_eq!(robot.ending().await.message["type"], "done");
+    let requests = model.requests();
+    let sent = &requests[7].messages;
+    assert_eq!((requests[3].messages.len(), sent.len()), (7, 3));
+    assert!(sent[0].text().contains("task: Press Pay"));
+    assert!(serde_json::to_string(&sent[2])?.contains(&long_text));
+    let whole = format!("%{long_text}%");
+    let kept = laravel::db::query!(
+        "SELECT jsonb_build_array(count(*), count(*) FILTER (WHERE content::text LIKE {whole})) \
+         FROM messages"
+    )
+    .scalar::<Value>()
+    .await?;
+    assert_eq!(kept, Some(json!([9, 3])));
+    Ok(())
 }
 
 #[laravel::test]
