@@ -21,7 +21,7 @@ pub use graph_run::{GraphRun, RunStatus};
 pub use language_model::{CoordinateSpace, LanguageModel, Provider};
 pub use message::{Message, Sender};
 pub use performed_action::PerformedAction;
-pub use recovery::Recovery;
+pub use recovery::{Recovery, RunOutcome};
 pub use robot_key::RobotKey;
 pub use step::Step;
 pub use step_run::StepRun;

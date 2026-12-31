@@ -364,14 +364,14 @@ async fn a_tool_call_that_cant_be_kept_ends_the_recovery(app: Application) -> la
     Ok(())
 }
 
-struct Approvals {
+pub struct Approvals {
     app: Application,
     backend: support::Backend,
-    key: String,
+    pub key: String,
 }
 
 impl Approvals {
-    async fn set_up(app: &Application) -> Self {
+    pub async fn set_up(app: &Application) -> Self {
         let outputs = json!({
             "type": "object",
             "properties": {"success": {"type": "boolean"}},
@@ -387,7 +387,7 @@ impl Approvals {
         }
     }
 
-    async fn recover(&self, model: &MockModel) -> support::Ending {
+    pub async fn recover(&self, model: &MockModel) -> support::Ending {
         use_model(&self.app, model.clone());
         let mut payload = support::payload();
         payload["model"] = json!(APPROVALS);
@@ -399,7 +399,7 @@ async fn recover(app: &Application, model: &MockModel) -> support::Ending {
     Approvals::set_up(app).await.recover(model).await
 }
 
-fn names_a_task() -> MockModel {
+pub fn names_a_task() -> MockModel {
     MockModel::from_turns([
         continue_from("call-1", "approve", &[2]),
         MockTurn::text("The Robot can go on."),
