@@ -37,11 +37,13 @@ cargo run -- migrate
 # Run
 cargo run                      # serves on http://127.0.0.1:8000; /up answers 200
 cargo run -- list              # every console command
+cargo run -- administrator:add <username>         # an Administrator, asking for the password
 cargo run -- robot-key:add <name> <description>   # a Robot key, printed once
 
 # Test
 cargo test                     # needs Postgres running
 cargo test --test robot        # one test target: tests/robot/ plays the Robot on a real port
+cargo test --test web          # tests/web/ plays the User, asking for pages and actions
 
 # Check
 pre-commit run --all-files     # everything CI checks, except the tests
@@ -53,6 +55,13 @@ The first run of the hooks builds `cargo-deny` and `cargo-machete`, which takes 
 
 One crate, whose library is called `app`. `CONTRIBUTING.md` gives each area its paths.
 `src/app.rs` configures the app, and `src/testing.rs` is the same app for tests.
+
+A page or an action takes a route file in `src/routes/` and a handler module in
+`src/http/handlers/`, one of each per resource. `src/routes/mod.rs` lists the route files, and
+everything inside its `Authenticate` group needs a session. A route for Robots is registered in
+`src/app.rs` instead, outside the `web` group: it takes a Robot key, not a session or a CSRF token.
+Until the cockpit exists, `src/http/stopgaps.rs` and `resources/views/stopgaps/` draw every page: a
+new one needs no view file.
 
 - **Laravel Rust is pinned at `=0.5.0`**, and upgrades are deliberate. Its API changes between minor
   versions, so read the docs of the pinned one, in

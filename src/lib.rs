@@ -1,6 +1,7 @@
 mod agents;
 mod app;
 mod auth;
+mod config;
 mod gui_agent;
 mod http;
 mod models;

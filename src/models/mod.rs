@@ -13,6 +13,8 @@ mod tool;
 mod tool_call;
 mod tool_grant;
 mod transition;
+mod user;
+mod user_role;
 
 pub use agent::{Agent, AgentType};
 pub use agent_run::AgentRun;
@@ -29,3 +31,5 @@ pub use tool::Tool;
 pub use tool_call::ToolCall;
 pub use tool_grant::ToolGrant;
 pub use transition::Transition;
+pub use user::User;
+pub use user_role::UserRole;

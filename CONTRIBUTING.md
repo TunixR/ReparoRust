@@ -36,7 +36,7 @@ exist yet is created by the first ticket that needs it.
 | `gui-agent` | the GUI agent loop, grounding (coordinate spaces, image limits), Recovery actions | `src/gui_agent/` |
 | `tools` | the tool registry, Strands tools and hooks | `src/tools/` |
 | `providers` | Models, Model providers and their prices | `src/providers/` |
-| `auth` | Users, Roles, sessions, Robot keys | `src/auth/` |
+| `auth` | Users, Roles, sessions, Robot keys | `src/auth/`, `src/config/session.rs` |
 | `traces` | Trace writes, screenshots in S3, downloads and deletes | `src/traces/` |
 | `observability` | OpenTelemetry, the `otel-agent`, SigNoz | `src/observability/`, `docker/observability/` |
 | `db` | models and hand-written queries, migrations, the seeder | `src/models/`, `database/`, `build.rs` |
