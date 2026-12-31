@@ -79,15 +79,7 @@ async fn a_model_that_fails_ends_the_recovery_with_the_reason_in_its_trace(
 
     let ending = support::hand_over(&app, &key, &support::payload()).await;
 
-    assert_eq!(ending.close_code, 1011);
-    assert_eq!(
-        ending.message,
-        json!({
-            "type": "error",
-            "code": "INTERNAL_ERROR",
-            "content": "Reparo failed to recover the run"
-        })
-    );
+    support::assert_told_it_failed(&ending);
     let trace = trace().await?;
     let run = &trace["runs"][0];
     assert_eq!(run["status"], "failed");

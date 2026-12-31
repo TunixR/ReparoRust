@@ -1,51 +1,70 @@
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::response::Response;
-use laravel::context::Context;
 use laravel::routing::Router;
 use laravel::task;
+use tokio::select;
+use tokio::sync::oneshot;
 
+use super::answer::Answer;
 use super::ending;
-use super::hand_over::{self, Refusal};
-use super::socket::RobotSocket;
+use super::hand_over::{self, HandedOver, Refusal};
+use super::panics::caught;
+use super::socket::{RobotGone, RobotSocket};
 use crate::auth::robot_keys::Robot;
-use crate::models::{Graph, Recovery, RobotKey};
+use crate::models::RobotKey;
+use crate::server::ServerShutdown;
 
 pub fn routes(route: &mut Router) {
     route.get("/recovery/robot_exception/ws", connect);
 }
 
-async fn connect(Robot(robot_key): Robot, upgrade: WebSocketUpgrade) -> Response {
-    let context = Context::current().expect("a route runs in Laravel's context");
-    upgrade.on_upgrade(move |socket| context.scope(serve(socket, robot_key)))
-}
-
-async fn serve(socket: WebSocket, robot_key: RobotKey) {
-    let mut socket = RobotSocket::new(socket);
-    let first = match socket.receive().await {
-        Ok(first) => first,
-        Err(gone) => return socket.leave(gone).await,
-    };
-    let taken = match first {
-        Message::Text(text) => hand_over::take(&robot_key, text.as_str()).await,
-        _ => Err(Refusal::InvalidPayload(
-            "The Recovery payload must be JSON in a text frame".into(),
-        )),
-    };
-    match taken {
-        Ok((recovery, graph)) => {
-            if let Err(error) = task::background(recover(socket, recovery, graph)) {
-                laravel::report(error);
-            }
+async fn connect(Robot(robot_key): Robot, upgrade: WebSocketUpgrade) -> laravel::Result<Response> {
+    let (opened, opening) = oneshot::channel();
+    task::background(async move {
+        if let Ok(socket) = opening.await {
+            serve(RobotSocket::new(socket), &robot_key).await;
         }
-        Err(refusal) => socket.end(refusal.into()).await,
-    }
+        Ok(())
+    })?;
+    Ok(upgrade.on_upgrade(async move |socket| {
+        let _ = opened.send(socket);
+    }))
 }
 
-async fn recover(mut socket: RobotSocket, recovery: Recovery, graph: Graph) -> laravel::Result<()> {
-    match ending::reach(&graph, recovery, &mut socket).await {
+async fn serve(mut socket: RobotSocket, robot_key: &RobotKey) {
+    let told = caught(recover(&mut socket, robot_key)).await;
+    match told.flatten() {
         Ok(Ok(answer)) => socket.end(answer).await,
         Ok(Err(gone)) => socket.leave(gone).await,
         Err(error) => socket.end(Refusal::internal(error).into()).await,
     }
-    Ok(())
+}
+
+async fn recover(
+    socket: &mut RobotSocket,
+    robot_key: &RobotKey,
+) -> laravel::Result<Result<Answer, RobotGone>> {
+    let server = laravel::resolve::<ServerShutdown>().await?;
+    let taken = select! {
+        biased;
+        taken = take(socket, robot_key) => taken,
+        () = server.begun() => Ok(Err(Refusal::ServerShutdown)),
+    };
+    match taken {
+        Ok(Ok(handed_over)) => ending::reach(handed_over, socket, &server).await,
+        Ok(Err(refusal)) => Ok(Ok(refusal.into())),
+        Err(gone) => Ok(Err(gone)),
+    }
+}
+
+async fn take(
+    socket: &mut RobotSocket,
+    robot_key: &RobotKey,
+) -> Result<Result<HandedOver, Refusal>, RobotGone> {
+    Ok(match socket.receive().await? {
+        Message::Text(text) => hand_over::take(robot_key, text.as_str()).await,
+        _ => Err(Refusal::InvalidPayload(
+            "The Recovery payload must be JSON in a text frame".into(),
+        )),
+    })
 }

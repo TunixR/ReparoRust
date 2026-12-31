@@ -120,9 +120,12 @@ async fn open_conversation<'a>(
 ) -> laravel::Result<(Box<dyn Behaviour + 'a>, strands::Agent)> {
     let behaviour = behaviour_of(agent, agent_run_id, recovery)?;
     let clients = laravel::resolve::<dyn ModelClients>().await?;
+    let robot = &recovery.robot;
+    let tools = behaviour.tools()?.into_iter();
+    let tools = tools.map(|tool| InLaravel::new(tool, robot.clone()));
     let conversation = strands::Agent::builder()
         .model(clients.client(&agent.model, behaviour.calls_per_reply())?)
-        .tools(behaviour.tools()?.into_iter().map(InLaravel::new))
+        .tools(tools)
         .tool_executor(ToolExecutorStrategy::Sequential)
         .conversation_manager(shortened_only_on_overflow()?)
         .printer(false)

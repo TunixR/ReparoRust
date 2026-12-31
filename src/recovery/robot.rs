@@ -10,20 +10,28 @@ use strands::{CancelHandle, CancelOptions, CancelSignal};
 use tokio::select;
 use tokio::sync::{mpsc, oneshot};
 
+use super::panics::caught;
 use super::socket::{LONGEST_WAIT, RobotGone, RobotSocket, as_text};
 use crate::gui_agent::observation::{Image, MediaType, Observation};
+use crate::server::ServerShutdown;
 
 const LAST_MOMENTS: Duration = Duration::from_secs(5);
+const LONGEST_STOP: Duration = Duration::from_secs(8);
 
 #[derive(Clone)]
 pub struct RobotHandle {
     requests: mpsc::Sender<Request>,
-    cancelled: CancelSignal,
+    cancel: CancelHandle,
 }
 
 pub struct Requests {
     received: mpsc::Receiver<Request>,
     cancel: CancelHandle,
+}
+
+pub enum Interruption {
+    RobotGone(RobotGone),
+    ServerShutdown,
 }
 
 #[derive(Debug)]
@@ -52,11 +60,10 @@ enum Request {
 pub fn handle() -> (RobotHandle, Requests) {
     let (requests, received) = mpsc::channel(1);
     let cancel = CancelHandle::new();
-    let cancelled = cancel.signal();
     (
         RobotHandle {
             requests,
-            cancelled,
+            cancel: cancel.clone(),
         },
         Requests { received, cancel },
     )
@@ -73,12 +80,17 @@ impl RobotHandle {
     }
 
     pub fn cancel_signal(&self) -> CancelSignal {
-        self.cancelled.clone()
+        self.cancel.signal()
+    }
+
+    pub fn stop_the_recovery(&self, reason: String) {
+        stop(&self.cancel, reason);
     }
 
     pub fn still_wanted(&self) -> laravel::Result<()> {
-        if self.cancelled.is_cancelled() {
-            let reason = self.cancelled.reason();
+        let cancelled = self.cancel_signal();
+        if cancelled.is_cancelled() {
+            let reason = cancelled.reason();
             return Err(Error::msg(reason.expect("a cancel has a reason")));
         }
         Ok(())
@@ -89,7 +101,7 @@ impl RobotHandle {
         work: impl Future<Output = laravel::Result<T>>,
     ) -> laravel::Result<T> {
         let last_moments = async {
-            self.cancelled.cancelled().await;
+            self.cancel_signal().cancelled().await;
             task::sleep(LAST_MOMENTS).await;
         };
         let done = select! {
@@ -113,17 +125,26 @@ impl RobotHandle {
 pub async fn serve_while<T>(
     socket: &mut RobotSocket,
     Requests { received, cancel }: Requests,
+    server: &ServerShutdown,
     work: impl Future<Output = T>,
-) -> Result<T, RobotGone> {
+) -> Result<T, Interruption> {
     let mut work = pin!(work);
-    let gone = select! {
+    let interruption = select! {
         biased;
-        gone = answer_requests(socket, received) => gone,
+        gone = answer_requests(socket, received) => Interruption::RobotGone(gone),
         done = &mut work => return Ok(done),
+        () = server.begun() => Interruption::ServerShutdown,
     };
-    cancel.cancel(CancelOptions::builder().message(gone.to_string()).build());
-    work.await;
-    Err(gone)
+    stop(&cancel, interruption.to_string());
+    let stopped = task::timeout(LONGEST_STOP, caught(work)).await;
+    if let Err(error) = stopped.flatten() {
+        laravel::report(error);
+    }
+    Err(interruption)
+}
+
+fn stop(cancel: &CancelHandle, reason: String) {
+    cancel.cancel(CancelOptions::builder().message(reason).build());
 }
 
 async fn answer_requests(
@@ -233,6 +254,17 @@ impl From<RobotGone> for NoAnswer {
     }
 }
 
+impl fmt::Display for Interruption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::RobotGone(gone) => gone.fmt(f),
+            Self::ServerShutdown => {
+                f.write_str("The backend was shut down before the Recovery ended")
+            }
+        }
+    }
+}
+
 impl fmt::Display for RequestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -255,8 +287,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn cancelled_work_has_five_seconds_to_end() {
         let (robot, requests) = handle();
-        let reason = CancelOptions::builder().message("Enough").build();
-        requests.cancel.cancel(reason);
+        stop(&requests.cancel, "Enough".into());
         let cancelled = Instant::now();
         let mut ended_by_itself = false;
         let slow = async {
