@@ -70,3 +70,23 @@ pub async fn assert_session_ended(app: &Application, browser: &TestResponse) {
 pub fn assert_sent_to_sign_in(response: &TestResponse) {
     response.assert_redirect_to("/sign-in");
 }
+
+pub async fn flag_to_change_password(username: &str) -> laravel::Result<()> {
+    db::query!("UPDATE users SET must_change_password = true WHERE username = {username}")
+        .update()
+        .await?;
+    Ok(())
+}
+
+pub async fn change_password(
+    app: &Application,
+    browser: &TestResponse,
+    current: &str,
+    new: &str,
+) -> TestResponse {
+    app.put("/account/password")
+        .with_cookies_from(browser)
+        .from("/account/password")
+        .form([("current_password", current), ("password", new)])
+        .await
+}

@@ -36,11 +36,10 @@ pub struct PermissionPolicy;
 #[policy]
 impl PermissionPolicy {
     pub async fn holds(user: &User, permission: &Permission) -> laravel::Result<bool> {
-        let roles = UserRole::query()
-            .filter(UserRole::user_id.eq(user.id))
+        Ok(user
+            .roles()
             .pluck(UserRole::role)
-            .await?;
-        Ok(roles
+            .await?
             .iter()
             .any(|role| role.permissions().contains(permission)))
     }

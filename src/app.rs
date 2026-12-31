@@ -2,7 +2,7 @@ use laravel::foundation::ApplicationBuilder;
 use laravel::{Application, inertia};
 
 use crate::auth::accounts::{Accounts, PASSWORD_RULE};
-use crate::http::middleware::HandleInertiaRequests;
+use crate::http::middleware::{HandleInertiaRequests, require_password_change};
 use crate::{recovery, routes};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -20,6 +20,7 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, _| {
             middleware.web(|web| {
                 web.append(inertia::middleware(HandleInertiaRequests));
+                web.append(require_password_change);
             });
         })
         .with_routing(|routing, _| {
