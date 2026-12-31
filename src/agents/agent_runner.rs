@@ -35,8 +35,9 @@ pub async fn run(
         started_at: laravel::now(),
     })
     .await?;
-    let answered = deadlines
-        .within(converse(agent, &agent_run, recovery))
+    let answered = recovery
+        .robot
+        .until_cancelled(deadlines.within(converse(agent, &agent_run, recovery)))
         .await;
     let closed = update!(agent_run {
         output: answered.as_ref().ok().cloned().flatten(),
@@ -62,8 +63,10 @@ async fn converse(
     state.insert(Arc::clone(recovery));
     let working = InvokeOptions::builder()
         .invocation_state(state.clone())
+        .cancel_signal(recovery.robot.cancel_signal())
         .build();
     conversation.invoke_with(first, working).await?;
+    recovery.robot.still_wanted()?;
     behaviour.report(&mut conversation, state).await
 }
 

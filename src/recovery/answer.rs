@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::hand_over::Refusal;
 use super::live::{Conclusion, LiveRecovery};
 
-const NORMAL_CLOSURE: u16 = 1000;
+pub const NORMAL_CLOSURE: u16 = 1000;
 const UNSUPPORTED_DATA: u16 = 1003;
 const INTERNAL_ERROR: u16 = 1011;
 

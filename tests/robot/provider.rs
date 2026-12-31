@@ -42,11 +42,17 @@ impl Provider {
     }
 
     pub async fn request(&mut self) -> (Request, Answer) {
-        self.requests.recv().await.expect("a request")
+        support::soon(self.requests.recv())
+            .await
+            .expect("a request")
     }
 }
 
 impl Answer {
+    pub async fn no_longer_awaited(mut self) {
+        support::soon(self.0.closed()).await;
+    }
+
     pub fn text(self, text: &str) {
         self.send(json!({"role": "assistant", "content": text}), "stop");
     }

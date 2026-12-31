@@ -7,7 +7,8 @@ use serde_json::Value;
 use super::answer::Answer;
 use super::hand_over::Refusal;
 use super::live::{Conclusion, LiveRecovery};
-use super::robot::RobotHandle;
+use super::robot;
+use super::socket::{RobotGone, RobotSocket};
 use crate::agents::graph_runner;
 use crate::models::{Graph, GraphRun, Recovery, RunStatus};
 
@@ -18,8 +19,8 @@ const NO_SUCCESS: &str = "The last agent did not report success";
 pub async fn reach(
     graph: &Graph,
     mut recovery: Recovery,
-    robot: RobotHandle,
-) -> laravel::Result<Answer> {
+    socket: &mut RobotSocket,
+) -> laravel::Result<Result<Answer, RobotGone>> {
     let mut graph_run = create!(GraphRun {
         recovery_id: recovery.id,
         graph_id: Some(graph.id),
@@ -28,11 +29,46 @@ pub async fn reach(
         started_at: laravel::now(),
     })
     .await?;
+    let (robot, requests) = robot::handle();
     let live = Arc::new(LiveRecovery::new(&recovery, robot));
-    let ran = graph_runner::run(graph, &mut graph_run, &recovery, &live).await;
-    let done = |conclusion| Answer::done(&live, conclusion);
-    let (status, failure_reason, answer) = match ran {
-        Ok(Ok(outputs)) => match claimed(outputs.as_ref(), &live) {
+    let running = graph_runner::run(graph, &mut graph_run, &recovery, &live);
+    let ran = robot::serve_while(socket, requests, running).await;
+    let (status, failure_reason, ending) = match ran {
+        Ok(ran) => {
+            let (status, failure_reason, answer) = answer_to(ran, &live);
+            (status, failure_reason, Ok(answer))
+        }
+        Err(gone) => (RunStatus::Failed, Some(gone.to_string()), Err(gone)),
+    };
+    let answer = ending.as_ref().ok();
+    db::transaction(async |_| {
+        update!(graph_run {
+            status,
+            failure_reason,
+            answer: answer.map(|answer| answer.message.clone()),
+            ended_at: Some(laravel::now()),
+        })
+        .await?;
+        update!(recovery {
+            claimed_success: Some(answer.is_some_and(|answer| answer.claims_success)),
+            ended_by_robot: match &ending {
+                Err(RobotGone::Aborted(reason)) => Some(reason.clone()),
+                _ => None,
+            },
+        })
+        .await
+    })
+    .await?;
+    Ok(ending)
+}
+
+fn answer_to(
+    ran: laravel::Result<Result<Option<Value>, String>>,
+    live: &LiveRecovery,
+) -> (RunStatus, Option<String>, Answer) {
+    let done = |conclusion| Answer::done(live, conclusion);
+    match ran {
+        Ok(Ok(outputs)) => match claimed(outputs.as_ref(), live) {
             Ok(conclusion) => (RunStatus::Completed, None, done(conclusion)),
             Err(reason) => (
                 RunStatus::Completed,
@@ -50,22 +86,7 @@ pub async fn reach(
             Some(error.to_string()),
             Refusal::internal(error).into(),
         ),
-    };
-    db::transaction(async |_| {
-        update!(graph_run {
-            status,
-            failure_reason,
-            answer: Some(answer.message.clone()),
-            ended_at: Some(laravel::now()),
-        })
-        .await?;
-        update!(recovery {
-            claimed_success: Some(answer.claims_success),
-        })
-        .await
-    })
-    .await?;
-    Ok(answer)
+    }
 }
 
 fn claimed(outputs: Option<&Value>, live: &LiveRecovery) -> Result<Conclusion, &'static str> {

@@ -46,9 +46,7 @@ async fn seconds_until(shown: impl Future<Output = ()>) -> u64 {
             () = &mut shown => return seconds,
             () = tokio::time::sleep(Duration::from_millis(20)) => {}
         }
-        tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(1)).await;
-        tokio::time::resume();
+        support::pass(Duration::from_secs(1)).await;
         seconds += 1;
     }
 }
