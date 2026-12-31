@@ -2,10 +2,12 @@ use std::sync::Arc;
 
 use laravel::model::{create, update};
 use laravel::str::Uuid;
+use laravel::task;
 use serde_json::Value;
 use strands::conversation_manager::{
     SlidingWindowConversationManager, SlidingWindowConversationManagerConfig,
 };
+use strands::models::streaming::Usage;
 use strands::tools::ToolExecutorStrategy;
 use strands::types::ContentBlock;
 use strands::{InvocationState, InvokeOptions};
@@ -16,6 +18,7 @@ use super::reasoning::Reasoning;
 use crate::gui_agent::acting::Acting;
 use crate::models::{Agent, AgentRun, AgentType};
 use crate::providers::clients::ModelClients;
+use crate::providers::prices;
 use crate::recovery::live::LiveRecovery;
 use crate::tools::in_laravel::InLaravel;
 use crate::traces::recorder::RecordMessages;
@@ -35,24 +38,51 @@ pub async fn run(
         started_at: laravel::now(),
     })
     .await?;
-    let answered = deadlines
-        .within(converse(agent, &agent_run, recovery))
-        .await;
+    let ((answered, usage), prices) = task::join!(
+        answer(agent, &agent_run, recovery, deadlines),
+        prices::current(&agent.model),
+    );
     let closed = update!(agent_run {
         output: answered.as_ref().ok().cloned().flatten(),
+        input_tokens: Some(as_bigint(usage.input_tokens)),
+        cached_input_tokens: Some(as_bigint(prices::cached_tokens(&usage))),
+        output_tokens: Some(as_bigint(usage.output_tokens)),
+        cost: prices.as_ref().map(|prices| prices.cost_of(&usage)),
+        input_price: prices.as_ref().map(|prices| prices.input.clone()),
+        cached_input_price: prices.as_ref().map(|prices| prices.cached_input.clone()),
+        output_price: prices.map(|prices| prices.output),
         ended_at: Some(laravel::now()),
     })
     .await;
     answered.and_then(|output| closed.map(|()| output))
 }
 
-async fn converse(
+fn as_bigint(tokens: u64) -> i64 {
+    i64::try_from(tokens).unwrap_or(i64::MAX)
+}
+
+async fn answer(
     agent: &Agent,
     agent_run: &AgentRun,
     recovery: &Arc<LiveRecovery>,
+    deadlines: &Deadlines,
+) -> (laravel::Result<Option<Value>>, Usage) {
+    let (behaviour, mut conversation) = match open_conversation(agent, agent_run.id, recovery).await
+    {
+        Ok(opened) => opened,
+        Err(error) => return (Err(error), Usage::default()),
+    };
+    let conversing = converse(&mut conversation, behaviour.as_ref(), agent_run, recovery);
+    let answered = deadlines.within(conversing).await;
+    (answered, conversation.metrics().accumulated_usage)
+}
+
+async fn converse(
+    conversation: &mut strands::Agent,
+    behaviour: &dyn Behaviour,
+    agent_run: &AgentRun,
+    recovery: &Arc<LiveRecovery>,
 ) -> laravel::Result<Option<Value>> {
-    let behaviour = behaviour_of(agent, agent_run.id, recovery)?;
-    let mut conversation = open_conversation(agent, agent_run.id, behaviour.as_ref()).await?;
     let opening = behaviour.opening().await?;
     let mut first = vec![ContentBlock::text(fill(&opening.prompt, &agent_run.inputs))];
     if let Some(observation) = opening.observation {
@@ -64,7 +94,7 @@ async fn converse(
         .invocation_state(state.clone())
         .build();
     conversation.invoke_with(first, working).await?;
-    behaviour.report(&mut conversation, state).await
+    behaviour.report(conversation, state).await
 }
 
 fn behaviour_of<'a>(
@@ -78,11 +108,12 @@ fn behaviour_of<'a>(
     })
 }
 
-async fn open_conversation(
-    agent: &Agent,
+async fn open_conversation<'a>(
+    agent: &'a Agent,
     agent_run_id: Uuid,
-    behaviour: &dyn Behaviour,
-) -> laravel::Result<strands::Agent> {
+    recovery: &'a Arc<LiveRecovery>,
+) -> laravel::Result<(Box<dyn Behaviour + 'a>, strands::Agent)> {
+    let behaviour = behaviour_of(agent, agent_run_id, recovery)?;
     let clients = laravel::resolve::<dyn ModelClients>().await?;
     let conversation = strands::Agent::builder()
         .model(clients.client(&agent.model, behaviour.calls_per_reply())?)
@@ -93,7 +124,7 @@ async fn open_conversation(
         .build()?;
     RecordMessages::new(agent_run_id).register(&conversation);
     behaviour.register_hooks(&conversation);
-    Ok(conversation)
+    Ok((behaviour, conversation))
 }
 
 fn shortened_only_on_overflow() -> laravel::Result<SlidingWindowConversationManager> {
