@@ -25,7 +25,7 @@ tokio = { version = "1", features = ["macros", "sync"] }
 tracing = { version = "0.1", default-features = false }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["net", "time"] }
+tokio = { version = "1", features = ["net", "test-util", "time"] }
 tokio-tungstenite = "0.30"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
 

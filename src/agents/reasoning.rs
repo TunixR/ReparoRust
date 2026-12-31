@@ -47,9 +47,9 @@ impl Behaviour for Reasoning<'_> {
 
     fn register_hooks(&self, conversation: &strands::Agent) {
         let grants = &self.agent.tool_grants;
-        RecordToolCalls::new(self.agent_run_id, grants).register(conversation);
-        CheckToolInputs::new(grants.iter().map(|grant| grant.tool.name.as_str()))
-            .register(conversation);
+        let tools = || grants.iter().map(|grant| grant.tool.name.as_str());
+        RecordToolCalls::new(self.agent_run_id, tools()).register(conversation);
+        CheckToolInputs::new(tools()).register(conversation);
         LimitToolCalls::new(grants).register(conversation);
         RequireToolCalls::new(grants).register(conversation);
     }

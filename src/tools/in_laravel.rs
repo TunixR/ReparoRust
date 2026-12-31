@@ -32,7 +32,7 @@ impl Tool for InLaravel {
     fn tool_spec(&self) -> ToolSpec {
         let mut spec = self.tool.tool_spec();
         if let Some(schema) = &mut spec.input_schema {
-            leave_out_null(schema);
+            leave_out_optional_null(schema);
         }
         spec
     }
@@ -49,10 +49,18 @@ impl Tool for InLaravel {
     }
 }
 
-fn leave_out_null(schema: &mut Value) {
-    let inputs = schema["properties"].as_object_mut();
-    for rules in inputs.into_iter().flat_map(|inputs| inputs.values_mut()) {
-        let Some(types) = rules["type"].as_array_mut() else {
+fn leave_out_optional_null(schema: &mut Value) {
+    let required = schema.get("required").cloned().unwrap_or_default();
+    let is_required = |name: &str| {
+        let mut names = required.as_array().into_iter().flatten();
+        names.any(|required| required == name)
+    };
+    let inputs = schema.get_mut("properties").and_then(Value::as_object_mut);
+    for (name, rules) in inputs.into_iter().flatten() {
+        if is_required(name) {
+            continue;
+        }
+        let Some(types) = rules.get_mut("type").and_then(Value::as_array_mut) else {
             continue;
         };
         types.retain(|name| name != "null");

@@ -1,6 +1,11 @@
 [graph]
 targets = ["x86_64-unknown-linux-gnu"]
 
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0733", reason = "Only Strands uses eventsource-stream, and no release of either has the fix" },
+]
+
 [licenses]
 allow = [
     "Apache-2.0",

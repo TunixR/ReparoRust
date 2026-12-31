@@ -34,6 +34,10 @@ pub struct LanguageModel {
     pub address: String,
     pub reasoning_effort: Option<String>,
     pub coordinate_space: Option<CoordinateSpace>,
+    #[default]
+    pub max_images: i32,
+    #[default]
+    pub observation_tags: bool,
     #[serde(skip)]
     pub api_key: Option<Encrypted<String>>,
     pub input_price: Option<Decimal>,

@@ -1,17 +1,14 @@
 use std::time::Duration;
 
-use app::testing::use_model;
 use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use strands::testing::{MockModel, MockTurn};
-use strands::types::{ContentBlock, ToolUseBlock};
+use strands::testing::MockModel;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::provider::Provider;
-use crate::support::{self, Backend, Robot};
-
-const PROMPT: &str = "Repair the UI. {{coordinates}}";
+use crate::support;
+use crate::ui::{Ui, click, latest_report, refusal, screenshot, two_clicks};
 
 #[laravel::test]
 async fn an_agent_acts_on_the_ui_until_it_is_finished(app: Application) -> laravel::Result<()> {
@@ -59,7 +56,7 @@ async fn an_agent_acts_on_the_ui_until_it_is_finished(app: Application) -> larav
     assert_eq!(sent.matches("Press Pay").count(), 1, "{sent}");
     let tools: Vec<_> = requests[0].tool_specs.iter().collect();
     let names: Vec<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
-    assert_eq!(names, ["click", "finished"]);
+    assert_eq!(names, ["click", "finished", "alter_variable", "wait"]);
     assert_eq!(tools[0].description, "Click a point of the screen.");
     let schema = tools[0].input_schema.as_ref().unwrap();
     assert_eq!(
@@ -153,14 +150,6 @@ async fn a_call_that_cant_be_performed_reaches_no_robot_and_the_model_is_told_wh
 ) -> laravel::Result<()> {
     let ui = Ui::set_up(&app).await;
     let point = json!({"x": 1, "y": 1});
-    let two_calls = MockTurn::content(vec![
-        ContentBlock::ToolUse(ToolUseBlock::new("click", "a", json!({"point": point}))),
-        ContentBlock::ToolUse(ToolUseBlock::new(
-            "finished",
-            "b",
-            json!({"goal_reached": true, "summary": "Clicked."}),
-        )),
-    ]);
     let cases = [
         (
             support::call("teleport", "a", json!({})),
@@ -183,7 +172,7 @@ async fn a_call_that_cant_be_performed_reaches_no_robot_and_the_model_is_told_wh
             support::call("finished", "a", json!({"summary": "Done."})),
             "\"goal_reached\" is a required property",
         ),
-        (two_calls, "call one tool per turn"),
+        (two_clicks(), "call one tool per turn"),
     ];
     for (call, reason) in cases {
         let model = MockModel::from_turns([call, support::finish(false, "Gave up.")]);
@@ -280,7 +269,10 @@ async fn a_frame_nobody_asked_for_is_dropped(app: Application) {
     robot.perform(None).await;
     robot.show(Some("a menu"), None).await;
     let (request, answer) = provider.request().await;
-    answer.text("Done.");
+    answer.call(
+        "finished",
+        &json!({"goal_reached": true, "summary": "Done."}),
+    );
 
     assert_eq!(robot.ending().await.message["type"], "done");
     let messages = request.body["messages"].as_array().unwrap();
@@ -364,28 +356,6 @@ async fn a_first_observation_that_shows_nothing_fails_the_recovery(app: Applicat
 }
 
 #[laravel::test]
-async fn an_agent_that_stops_without_finishing_did_not_reach_its_goal(
-    app: Application,
-) -> laravel::Result<()> {
-    let ui = Ui::set_up(&app).await;
-    let model = MockModel::from_turns(["It looks repaired."]);
-    let mut robot = ui.hand_over(&model).await;
-
-    robot.show(Some("a form"), None).await;
-
-    assert_eq!(robot.ending().await.message["type"], "done");
-    assert_eq!(
-        latest_report().await?,
-        json!({
-            "goal_reached": false,
-            "summary": "Stopped without calling `finished`.",
-            "actions": []
-        })
-    );
-    Ok(())
-}
-
-#[laravel::test]
 async fn a_robot_lost_during_an_action_fails_the_run_and_leaves_the_action_unknown(
     app: Application,
 ) -> laravel::Result<()> {
@@ -454,7 +424,10 @@ async fn only_an_agent_that_acts_asks_its_model_for_one_call_per_reply(
     let mut robot = ui.hand_over_payload(&support::payload()).await;
     robot.show(Some("a form"), None).await;
     let (acting, answer) = provider.request().await;
-    answer.text("Nothing to repair.");
+    answer.call(
+        "finished",
+        &json!({"goal_reached": true, "summary": "Nothing to repair."}),
+    );
     robot.ending().await;
     db::query!("UPDATE agents SET type = 'reasons'")
         .statement()
@@ -468,60 +441,6 @@ async fn only_an_agent_that_acts_asks_its_model_for_one_call_per_reply(
     assert_eq!(acting.body["tools"][0]["function"]["name"], "click");
     assert_eq!(reasoning.body.get("parallel_tool_calls"), None);
     Ok(())
-}
-
-struct Ui<'a> {
-    app: &'a Application,
-    backend: Backend,
-    key: String,
-}
-
-impl<'a> Ui<'a> {
-    async fn set_up(app: &'a Application) -> Self {
-        let key = support::add_robot_key(app, "invoices").await;
-        support::make_acting_graph(PROMPT).await;
-        let backend = support::serve(app).await;
-        Self { app, backend, key }
-    }
-
-    async fn hand_over(&self, model: &MockModel) -> Robot {
-        self.hand_over_with(model, &support::payload()).await
-    }
-
-    async fn hand_over_with(&self, model: &MockModel, payload: &Value) -> Robot {
-        use_model(self.app, model.clone());
-        self.hand_over_payload(payload).await
-    }
-
-    async fn hand_over_payload(&self, payload: &Value) -> Robot {
-        let mut robot = self.backend.open(&self.key).await;
-        robot.send(Message::text(payload.to_string())).await;
-        robot
-    }
-}
-
-fn screenshot() -> Option<(&'static str, Vec<u8>)> {
-    Some(("image/png", support::png(1280, 720)))
-}
-
-fn click(id: &str, x: i64, y: i64) -> MockTurn {
-    support::call("click", id, json!({"point": {"x": x, "y": y}}))
-}
-
-fn refusal(model: &MockModel, request: usize) -> String {
-    let message = support::last_message(model, request);
-    let result = &message[0]["toolResult"];
-    assert_eq!(result["status"], "error", "{message}");
-    let content = result["content"].as_array().expect("content");
-    assert_eq!(content.len(), 1, "{message}");
-    content[0]["text"].as_str().expect("text").to_owned()
-}
-
-async fn latest_report() -> laravel::Result<Value> {
-    let report = db::query!("SELECT output FROM agent_runs ORDER BY started_at DESC LIMIT 1")
-        .scalar::<Value>()
-        .await?;
-    Ok(report.expect("a report"))
 }
 
 async fn actions_on_record() -> laravel::Result<Value> {

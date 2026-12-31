@@ -3,6 +3,9 @@ use std::sync::Arc;
 use laravel::model::{create, update};
 use laravel::str::Uuid;
 use serde_json::Value;
+use strands::conversation_manager::{
+    SlidingWindowConversationManager, SlidingWindowConversationManagerConfig,
+};
 use strands::tools::ToolExecutorStrategy;
 use strands::types::ContentBlock;
 use strands::{InvocationState, InvokeOptions};
@@ -85,11 +88,22 @@ async fn open_conversation(
         .model(clients.client(&agent.model, behaviour.calls_per_reply())?)
         .tools(behaviour.tools()?.into_iter().map(InLaravel::new))
         .tool_executor(ToolExecutorStrategy::Sequential)
+        .conversation_manager(shortened_only_on_overflow()?)
         .printer(false)
         .build()?;
     RecordMessages::new(agent_run_id).register(&conversation);
     behaviour.register_hooks(&conversation);
     Ok(conversation)
+}
+
+fn shortened_only_on_overflow() -> laravel::Result<SlidingWindowConversationManager> {
+    Ok(SlidingWindowConversationManager::new(
+        SlidingWindowConversationManagerConfig {
+            window_size: Some(usize::MAX),
+            pin_first: Some(1),
+            ..Default::default()
+        },
+    )?)
 }
 
 fn fill(prompt: &str, inputs: &Value) -> String {

@@ -6,5 +6,6 @@ pub mod inputs;
 pub mod live;
 pub mod payload;
 pub mod robot;
+mod variables;
 
 pub use connection::routes;

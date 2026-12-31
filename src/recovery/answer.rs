@@ -1,8 +1,7 @@
 use serde_json::{Value, json};
 
 use super::hand_over::Refusal;
-use super::live::Conclusion;
-use crate::models::Recovery;
+use super::live::{Conclusion, LiveRecovery};
 
 const NORMAL_CLOSURE: u16 = 1000;
 const UNSUPPORTED_DATA: u16 = 1003;
@@ -16,7 +15,7 @@ pub struct Answer {
 }
 
 impl Answer {
-    pub fn done(recovery: &Recovery, conclusion: Conclusion) -> Self {
+    pub fn done(live: &LiveRecovery, conclusion: Conclusion) -> Self {
         let claims_success = conclusion != Conclusion::NotRecovered;
         let process_finished = conclusion == Conclusion::ProcessFinished;
         let (task_id, loop_iteration) = match conclusion {
@@ -29,13 +28,13 @@ impl Answer {
         Self {
             message: json!({
                 "type": "done",
-                "id": recovery.id,
+                "id": live.id,
                 "content": {
                     "success": claims_success,
                     "process_finished": process_finished,
                     "continue_from_task_id": task_id,
                     "loop_iteration": loop_iteration,
-                    "variables": recovery.variables.0,
+                    "variables": live.variables(),
                 }
             }),
             claims_success,
