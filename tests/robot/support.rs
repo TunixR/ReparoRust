@@ -294,7 +294,7 @@ pub async fn make_acting_graph(prompt: &str) {
     make_recovery_graph_of(prompt, task, None).await;
     laravel::db::query!(
         "WITH agent AS (UPDATE agents SET type = 'acts_on_ui') \
-         UPDATE models SET coordinate_space = 'normalized_1000'"
+         UPDATE models SET coordinate_space = 'normalized_1000', takes_images = true, max_images = 5"
     )
     .statement()
     .await

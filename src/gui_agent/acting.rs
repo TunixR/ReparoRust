@@ -76,18 +76,23 @@ impl Acting {
         agent_run_id: Uuid,
         recovery: Arc<LiveRecovery>,
     ) -> laravel::Result<Self> {
-        let space = agent.model.coordinate_space.ok_or_else(|| {
+        let lacks = |setting: &str| {
             let (agent, model) = (&agent.name, &agent.model.name);
             Error::msg(format!(
-                "The agent `{agent}` acts on the UI, and its Model `{model}` has no coordinate space"
+                "The agent `{agent}` acts on the UI, and its Model `{model}` has no {setting}"
             ))
-        })?;
+        };
+        let space = agent
+            .model
+            .coordinate_space
+            .ok_or_else(|| lacks("coordinate space"))?;
+        let max_images = agent.model.max_images.ok_or_else(|| lacks("image limit"))?;
         Ok(Self(Arc::new(Run {
             agent_run_id,
             prompt: agent.prompt.clone(),
             outputs: agent.outputs.clone(),
             space,
-            max_images: usize::try_from(agent.model.max_images)?,
+            max_images: usize::try_from(max_images)?,
             observation_tags: agent.model.observation_tags,
             recovery,
             progress: Mutex::default(),

@@ -22,6 +22,9 @@ pub fn configure() -> ApplicationBuilder {
                 web.append(inertia::middleware(HandleInertiaRequests));
             });
         })
+        .with_errors(|errors, _| {
+            errors.dont_flash(["api_key"]);
+        })
         .with_routing(|routing, _| {
             routing
                 .web(routes::web)
