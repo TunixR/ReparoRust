@@ -11,6 +11,7 @@ mod own_tools;
 mod provider;
 mod refusals;
 mod robot_keys;
+mod screenshots;
 mod support;
 mod tools;
 mod traces;

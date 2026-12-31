@@ -1,5 +1,6 @@
 use app::testing::use_model;
 use laravel::db;
+use laravel::storage::{self, FakeDisk};
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
 use strands::testing::{MockModel, MockTurn};
@@ -14,14 +15,21 @@ pub struct Ui<'a> {
     app: &'a Application,
     backend: Backend,
     key: String,
+    pub storage: FakeDisk,
 }
 
 impl<'a> Ui<'a> {
     pub async fn set_up(app: &'a Application) -> Self {
+        let storage = storage::fake("s3").expect("no disk was used yet");
         let key = support::add_robot_key(app, "invoices").await;
         support::make_acting_graph(PROMPT).await;
         let backend = support::serve(app).await;
-        Self { app, backend, key }
+        Self {
+            app,
+            backend,
+            key,
+            storage,
+        }
     }
 
     pub async fn hand_over(&self, model: &MockModel) -> Robot {

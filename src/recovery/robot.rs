@@ -40,7 +40,7 @@ pub fn handle() -> (RobotHandle, Requests) {
 }
 
 impl RobotHandle {
-    pub async fn observe(&self) -> Result<Observation, RequestError> {
+    pub(super) async fn observe(&self) -> Result<Observation, RequestError> {
         self.ask(Request::Observe).await
     }
 

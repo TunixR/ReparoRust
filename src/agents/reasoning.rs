@@ -8,7 +8,7 @@ use strands::{InvocationState, InvokeOptions};
 use super::behaviour::{Behaviour, Opening};
 use crate::models::Agent;
 use crate::providers::clients::CallsPerReply;
-use crate::recovery::robot::RobotHandle;
+use crate::recovery::live::LiveRecovery;
 use crate::tools::hooks::{CheckToolInputs, LimitToolCalls, RequireToolCalls};
 use crate::tools::registry;
 use crate::traces::recorder::RecordToolCalls;
@@ -19,15 +19,15 @@ const REPORT_PROMPT: &str = "Given our conversation so far, please provide a rep
 pub struct Reasoning<'a> {
     agent: &'a Agent,
     agent_run_id: Uuid,
-    robot: &'a RobotHandle,
+    recovery: &'a LiveRecovery,
 }
 
 impl<'a> Reasoning<'a> {
-    pub fn new(agent: &'a Agent, agent_run_id: Uuid, robot: &'a RobotHandle) -> Self {
+    pub fn new(agent: &'a Agent, agent_run_id: Uuid, recovery: &'a LiveRecovery) -> Self {
         Self {
             agent,
             agent_run_id,
-            robot,
+            recovery,
         }
     }
 }
@@ -48,7 +48,8 @@ impl Behaviour for Reasoning<'_> {
     fn register_hooks(&self, conversation: &strands::Agent) {
         let grants = &self.agent.tool_grants;
         let tools = || grants.iter().map(|grant| grant.tool.name.as_str());
-        RecordToolCalls::new(self.agent_run_id, tools()).register(conversation);
+        RecordToolCalls::new(self.agent_run_id, tools(), &self.recovery.screenshots)
+            .register(conversation);
         CheckToolInputs::new(tools()).register(conversation);
         LimitToolCalls::new(grants).register(conversation);
         RequireToolCalls::new(grants).register(conversation);
@@ -56,7 +57,8 @@ impl Behaviour for Reasoning<'_> {
 
     async fn opening(&self) -> laravel::Result<Opening> {
         let observation = if self.agent.needs_images {
-            Some(self.robot.observe().await?)
+            let (observation, _) = self.recovery.observe().await?;
+            Some(observation)
         } else {
             None
         };

@@ -103,7 +103,7 @@ fn behaviour_of<'a>(
     recovery: &'a Arc<LiveRecovery>,
 ) -> laravel::Result<Box<dyn Behaviour + 'a>> {
     Ok(match agent.r#type {
-        AgentType::Reasons => Box::new(Reasoning::new(agent, agent_run_id, &recovery.robot)),
+        AgentType::Reasons => Box::new(Reasoning::new(agent, agent_run_id, recovery)),
         AgentType::ActsOnUi => Box::new(Acting::new(agent, agent_run_id, Arc::clone(recovery))?),
     })
 }
@@ -122,7 +122,7 @@ async fn open_conversation<'a>(
         .conversation_manager(shortened_only_on_overflow()?)
         .printer(false)
         .build()?;
-    RecordMessages::new(agent_run_id).register(&conversation);
+    RecordMessages::new(agent_run_id, &recovery.screenshots).register(&conversation);
     behaviour.register_hooks(&conversation);
     Ok((behaviour, conversation))
 }

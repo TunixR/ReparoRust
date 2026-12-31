@@ -3,6 +3,8 @@ use laravel::str::Uuid;
 use laravel::time::Timestamp;
 use serde_json::Value;
 
+use crate::traces::screenshots::Screenshot;
+
 #[model]
 pub struct PerformedAction {
     pub id: Uuid,
@@ -12,6 +14,7 @@ pub struct PerformedAction {
     pub robot_inputs: Value,
     pub worked: Option<bool>,
     pub observation_text: Option<String>,
+    pub screenshot: Option<Screenshot>,
     pub started_at: Timestamp,
     pub ended_at: Option<Timestamp>,
 }
