@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use strands::ModelError;
 use strands::models::streaming::Usage;
 use strands::testing::{MockModel, MockTurn};
-use tokio_tungstenite::tungstenite::Message;
 
 use crate::robot_gone::on_record;
 use crate::support::{self, Backend, Robot};
@@ -155,9 +154,7 @@ async fn robot_while_the_report_is_written(
     let key = make_reporting_graph(app).await?;
     use_model(app, model.clone());
     let mut robot = support::serve(app).await.open(&key).await;
-    robot
-        .send(Message::text(support::payload().to_string()))
-        .await;
+    robot.start(&support::payload()).await;
     support::until_requested(&model, 2).await;
     Ok((robot, takes))
 }

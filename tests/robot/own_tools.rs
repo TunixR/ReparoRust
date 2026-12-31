@@ -169,10 +169,7 @@ async fn an_agents_own_outputs_are_arguments_of_finished(app: Application) -> la
     robot.ending().await;
 
     let refused = refusal(&model, 1);
-    assert_eq!(
-        refused,
-        "\"invoice_total\" is a required property; \"due\" is a required property"
-    );
+    assert_eq!(refused, "\"invoice_total\" is a required property");
     assert_eq!(
         latest_report().await?,
         json!({

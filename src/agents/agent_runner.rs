@@ -11,35 +11,55 @@ use strands::models::streaming::Usage;
 use strands::tools::ToolExecutorStrategy;
 use strands::types::ContentBlock;
 use strands::{InvocationState, InvokeOptions};
+use tokio::select;
 
 use super::behaviour::Behaviour;
-use super::deadlines::Deadlines;
+use super::called_agents::{Caller, Calls};
+use super::deadlines::Deadline;
+use super::loaded_graph::CalledAgents;
 use super::reasoning::Reasoning;
 use crate::gui_agent::acting::Acting;
 use crate::models::{Agent, AgentRun, AgentType};
 use crate::providers::clients::ModelClients;
 use crate::providers::prices;
 use crate::recovery::live::LiveRecovery;
+use crate::tools::hooks::offer_plain_inputs;
 use crate::tools::in_laravel::InLaravel;
 use crate::traces::recorder::RecordMessages;
+
+#[derive(Clone)]
+pub struct RunContext {
+    pub recovery: Arc<LiveRecovery>,
+    pub called_agents: Arc<CalledAgents>,
+    pub deadline: Deadline,
+}
+
+pub enum Parent {
+    Step(Uuid),
+    Caller(Uuid),
+}
 
 pub async fn run(
     agent: &Agent,
     inputs: Value,
-    recovery: &Arc<LiveRecovery>,
-    step_run_id: Uuid,
-    deadlines: &Deadlines,
-) -> laravel::Result<Option<Value>> {
+    parent: Parent,
+    context: &RunContext,
+) -> laravel::Result<AgentRun> {
+    let (step_run_id, parent_run_id) = match parent {
+        Parent::Step(id) => (Some(id), None),
+        Parent::Caller(id) => (None, Some(id)),
+    };
     let mut agent_run = create!(AgentRun {
-        recovery_id: recovery.id,
+        recovery_id: context.recovery.id,
         step_run_id,
+        parent_run_id,
         agent_id: agent.id,
         inputs,
         started_at: laravel::now(),
     })
     .await?;
     let ((answered, usage), prices) = task::join!(
-        answer(agent, &agent_run, recovery, deadlines),
+        answer(agent, &agent_run, context),
         prices::current(&agent.model),
     );
     let closed = update!(agent_run {
@@ -54,7 +74,7 @@ pub async fn run(
         ended_at: Some(laravel::now()),
     })
     .await;
-    answered.and_then(|output| closed.map(|()| output))
+    answered.and_then(|_| closed.map(|()| agent_run))
 }
 
 fn as_bigint(tokens: u64) -> i64 {
@@ -64,19 +84,34 @@ fn as_bigint(tokens: u64) -> i64 {
 async fn answer(
     agent: &Agent,
     agent_run: &AgentRun,
-    recovery: &Arc<LiveRecovery>,
-    deadlines: &Deadlines,
+    context: &RunContext,
 ) -> (laravel::Result<Option<Value>>, Usage) {
-    let (behaviour, mut conversation) = match open_conversation(agent, agent_run.id, recovery).await
-    {
+    let RunContext {
+        recovery, deadline, ..
+    } = context;
+    let (calls, mut faults) = Calls::one_at_a_time();
+    let caller = Caller {
+        run_id: agent_run.id,
+        context: context.clone(),
+        calls,
+    };
+    let (behaviour, mut conversation) = match open_conversation(agent, &caller).await {
         Ok(opened) => opened,
         Err(error) => return (Err(error), Usage::default()),
     };
     let conversing = converse(&mut conversation, behaviour.as_ref(), agent_run, recovery);
+    let conversing = async {
+        select! {
+            biased;
+            Some(fault) = faults.recv() => Err(fault),
+            answered = conversing => answered,
+        }
+    };
     let answered = recovery
         .robot
-        .until_cancelled(deadlines.within(conversing))
+        .until_cancelled(deadline.within(conversing))
         .await;
+    caller.calls.end().await;
     (answered, conversation.metrics().accumulated_usage)
 }
 
@@ -104,21 +139,20 @@ async fn converse(
 
 fn behaviour_of<'a>(
     agent: &'a Agent,
-    agent_run_id: Uuid,
-    recovery: &'a Arc<LiveRecovery>,
+    caller: &'a Caller,
 ) -> laravel::Result<Box<dyn Behaviour + 'a>> {
+    let recovery = &caller.context.recovery;
     Ok(match agent.r#type {
-        AgentType::Reasons => Box::new(Reasoning::new(agent, agent_run_id, &recovery.robot)),
-        AgentType::ActsOnUi => Box::new(Acting::new(agent, agent_run_id, Arc::clone(recovery))?),
+        AgentType::Reasons => Box::new(Reasoning::new(agent, caller)),
+        AgentType::ActsOnUi => Box::new(Acting::new(agent, caller.run_id, Arc::clone(recovery))?),
     })
 }
 
 async fn open_conversation<'a>(
     agent: &'a Agent,
-    agent_run_id: Uuid,
-    recovery: &'a Arc<LiveRecovery>,
+    caller: &'a Caller,
 ) -> laravel::Result<(Box<dyn Behaviour + 'a>, strands::Agent)> {
-    let behaviour = behaviour_of(agent, agent_run_id, recovery)?;
+    let behaviour = behaviour_of(agent, caller)?;
     let clients = laravel::resolve::<dyn ModelClients>().await?;
     let conversation = strands::Agent::builder()
         .model(clients.client(&agent.model, behaviour.calls_per_reply())?)
@@ -127,7 +161,8 @@ async fn open_conversation<'a>(
         .conversation_manager(shortened_only_on_overflow()?)
         .printer(false)
         .build()?;
-    RecordMessages::new(agent_run_id).register(&conversation);
+    RecordMessages::new(caller.run_id).register(&conversation);
+    offer_plain_inputs(&conversation);
     behaviour.register_hooks(&conversation);
     Ok((behaviour, conversation))
 }

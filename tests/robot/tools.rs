@@ -75,18 +75,28 @@ async fn a_graph_whose_agent_may_call_a_gone_tool_does_not_run(
     support::make_recovery_graph().await;
     support::add_step("repair", json!({}), json!({}), None).await;
     support::add_transition("infer", "repair", 1, None).await;
-    support::grant_tool("repair agent", "open_door", 1, false).await;
+    support::add_called_agent("Invoice reader", json!({}), None, 1).await;
     let model = MockModel::from_turns(["The Pay button is gone."]);
     use_model(&app, model.clone());
+    let backend = support::serve(&app).await;
 
-    let ending = support::hand_over(&app, &key, &support::payload()).await;
+    for agent in ["repair agent", "Invoice reader"] {
+        db::query!("DELETE FROM tool_grants").statement().await?;
+        support::grant_tool(agent, "open_door", 1, false).await;
+        let robot = backend.open(&key).await;
+        let ending = robot.hand_over(&support::payload()).await;
 
-    assert_eq!(ending.message["code"], "INTERNAL_ERROR");
-    assert_eq!(model.requests().len(), 0);
-    let kept = db::query!("SELECT jsonb_build_array(failure_reason, answer) FROM graph_runs")
+        assert_eq!(ending.message["code"], "INTERNAL_ERROR");
+        assert_eq!(model.requests().len(), 0);
+        let kept = db::query!(
+            "SELECT jsonb_build_array(failure_reason, answer) FROM graph_runs \
+             ORDER BY id DESC LIMIT 1"
+        )
         .scalar::<Value>()
         .await?;
-    let reason = "The agent `repair agent` may call `open_door`, a tool that Reparo no longer has";
-    assert_eq!(kept, Some(json!([reason, ending.message])));
+        let reason =
+            format!("The agent `{agent}` may call `open_door`, a tool that Reparo no longer has");
+        assert_eq!(kept, Some(json!([reason, ending.message])));
+    }
     Ok(())
 }

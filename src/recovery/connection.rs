@@ -7,8 +7,9 @@ use laravel::task;
 use super::ending;
 use super::hand_over::{self, Refusal};
 use super::socket::RobotSocket;
+use crate::agents::loaded_graph::LoadedGraph;
 use crate::auth::robot_keys::Robot;
-use crate::models::{Graph, Recovery, RobotKey};
+use crate::models::{Recovery, RobotKey};
 
 pub fn routes(route: &mut Router) {
     route.get("/recovery/robot_exception/ws", connect);
@@ -41,7 +42,11 @@ async fn serve(socket: WebSocket, robot_key: RobotKey) {
     }
 }
 
-async fn recover(mut socket: RobotSocket, recovery: Recovery, graph: Graph) -> laravel::Result<()> {
+async fn recover(
+    mut socket: RobotSocket,
+    recovery: Recovery,
+    graph: LoadedGraph,
+) -> laravel::Result<()> {
     match ending::reach(&graph, recovery, &mut socket).await {
         Ok(Ok(answer)) => socket.end(answer).await,
         Ok(Err(gone)) => socket.leave(gone).await,

@@ -1,4 +1,5 @@
 mod agent;
+mod agent_grant;
 mod agent_run;
 mod graph;
 mod graph_run;
@@ -15,6 +16,7 @@ mod tool_grant;
 mod transition;
 
 pub use agent::{Agent, AgentType};
+pub use agent_grant::AgentGrant;
 pub use agent_run::AgentRun;
 pub use graph::Graph;
 pub use graph_run::{GraphRun, RunStatus};

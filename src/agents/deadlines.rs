@@ -1,7 +1,7 @@
 use std::fmt;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use laravel::task;
+use tokio::time::{Instant, timeout_at};
 
 use crate::models::Graph;
 
@@ -10,6 +10,9 @@ pub struct Deadlines {
     recovery: Option<f64>,
     step: Option<f64>,
 }
+
+#[derive(Clone, Copy)]
+pub struct Deadline(Option<(Instant, DeadlinePassed)>);
 
 #[derive(Clone, Copy, Debug)]
 pub enum DeadlinePassed {
@@ -26,29 +29,35 @@ impl Deadlines {
         }
     }
 
+    pub fn start_step(&self) -> laravel::Result<Deadline> {
+        let step = ends_at(Instant::now(), self.step, DeadlinePassed::Step)?;
+        let recovery = ends_at(self.started, self.recovery, DeadlinePassed::Recovery)?;
+        let nearest = step.into_iter().chain(recovery).min_by_key(|(at, _)| *at);
+        Ok(Deadline(nearest))
+    }
+}
+
+fn ends_at(
+    started: Instant,
+    seconds: Option<f64>,
+    passed: fn(f64) -> DeadlinePassed,
+) -> laravel::Result<Option<(Instant, DeadlinePassed)>> {
+    let Some(seconds) = seconds else {
+        return Ok(None);
+    };
+    let at = started.checked_add(Duration::try_from_secs_f64(seconds)?);
+    Ok(at.map(|at| (at, passed(seconds))))
+}
+
+impl Deadline {
     pub async fn within<T>(
         &self,
         work: impl Future<Output = laravel::Result<T>>,
     ) -> laravel::Result<T> {
-        let Some((seconds, passed)) = self.next() else {
+        let Some((at, passed)) = self.0 else {
             return work.await;
         };
-        task::timeout(Duration::try_from_secs_f64(seconds)?, work)
-            .await
-            .map_err(|_| passed)?
-    }
-
-    fn next(&self) -> Option<(f64, DeadlinePassed)> {
-        let step = self
-            .step
-            .map(|seconds| (seconds, DeadlinePassed::Step(seconds)));
-        let recovery = self.recovery.map(|seconds| {
-            let left = (seconds - self.started.elapsed().as_secs_f64()).max(0.0);
-            (left, DeadlinePassed::Recovery(seconds))
-        });
-        step.into_iter()
-            .chain(recovery)
-            .min_by(|(left, _), (right, _)| left.total_cmp(right))
+        timeout_at(at, work).await.map_err(|_| passed)?
     }
 }
 

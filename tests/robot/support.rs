@@ -106,8 +106,12 @@ impl Robot {
         self.socket.send(message).await.expect("the frame is sent");
     }
 
-    pub async fn hand_over(mut self, payload: &Value) -> Ending {
+    pub async fn start(&mut self, payload: &Value) {
         self.send(Message::text(payload.to_string())).await;
+    }
+
+    pub async fn hand_over(mut self, payload: &Value) -> Ending {
+        self.start(payload).await;
         self.ending().await
     }
 
@@ -353,6 +357,31 @@ pub async fn grant_tool(agent: &str, tool: &str, max_calls: i32, required: bool)
     .statement()
     .await
     .expect("the tool is granted");
+}
+
+pub async fn add_called_agent(name: &str, inputs: Value, outputs: Option<Value>, max_calls: i32) {
+    let description = format!("Does the work of {name}");
+    let prompt = format!("Work as {name}.");
+    laravel::db::query!(
+        "INSERT INTO agents (id, name, description, prompt, inputs, outputs, model_id) \
+         SELECT uuidv7(), {name}, {description}, {prompt}, {inputs}, {outputs}, id FROM models"
+    )
+    .statement()
+    .await
+    .expect("the called agent is stored");
+    grant_agent("Recovery Inferer", name, max_calls).await;
+}
+
+pub async fn grant_agent(caller: &str, called: &str, max_calls: i32) {
+    laravel::db::query!(
+        "INSERT INTO agent_grants (id, agent_id, called_agent_id, max_calls) \
+         SELECT uuidv7(), caller.id, called.id, {max_calls} \
+         FROM agents caller, agents called \
+         WHERE caller.name = {caller} AND called.name = {called}"
+    )
+    .statement()
+    .await
+    .expect("the agent is granted");
 }
 
 pub fn call(tool: &str, id: &str, inputs: Value) -> MockTurn {
