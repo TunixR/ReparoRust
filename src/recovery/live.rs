@@ -36,8 +36,8 @@ impl LiveRecovery {
             id: recovery.id,
             process_model: recovery.process_model.clone(),
             recovery_actions: recovery.recovery_actions.0.clone(),
+            screenshots: Arc::new(Screenshots::new(recovery.id, robot.cancel_signal())),
             robot,
-            screenshots: Arc::new(Screenshots::new(recovery.id)),
             variables: Mutex::new(recovery.variables.0.clone()),
             conclusion: Mutex::new(None),
         }

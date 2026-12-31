@@ -3,11 +3,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use laravel::str::Uuid;
 use laravel::time::ToSpan;
-use laravel::{db, storage, str, task};
+use laravel::{Error, db, storage, str, task};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, json};
 use sha2::{Digest, Sha256};
+use strands::CancelSignal;
 use strands::types::{ContentBlock, ImageBlock, ImageSource, ToolResultContent, UnknownBlock};
+use tokio::select;
 
 use crate::gui_agent::images::{self, Replacement};
 use crate::gui_agent::observation::Image;
@@ -23,13 +25,15 @@ pub enum Screenshot {
 
 pub struct Screenshots {
     recovery_id: Uuid,
+    cancelled: CancelSignal,
     kept: Mutex<HashMap<[u8; 32], Screenshot>>,
 }
 
 impl Screenshots {
-    pub fn new(recovery_id: Uuid) -> Self {
+    pub fn new(recovery_id: Uuid, cancelled: CancelSignal) -> Self {
         Self {
             recovery_id,
+            cancelled,
             kept: Mutex::default(),
         }
     }
@@ -37,7 +41,7 @@ impl Screenshots {
     pub async fn keep(&self, image: &Image) -> Screenshot {
         let (recovery, id) = (self.recovery_id, str::uuid7());
         let key = format!("recoveries/{recovery}/{id}.{}", image.extension());
-        let screenshot = match upload(&key, image.bytes()).await {
+        let screenshot = match self.upload(&key, image.bytes()).await {
             Ok(()) => Screenshot::Stored(key),
             Err(error) => {
                 tracing::warn!(%recovery, %error, "A screenshot can't be stored, so it is marked missing");
@@ -47,6 +51,17 @@ impl Screenshots {
         self.kept()
             .insert(digest(image.bytes()), screenshot.clone());
         screenshot
+    }
+
+    async fn upload(&self, key: &str, bytes: &[u8]) -> laravel::Result<()> {
+        let disk = storage::disk(DISK)?;
+        select! {
+            biased;
+            uploaded = task::timeout(10.seconds(), disk.put(key, bytes)) => uploaded?,
+            () = self.cancelled.cancelled() => {
+                Err(Error::msg("The run was cancelled during the upload"))
+            }
+        }
     }
 
     pub fn replace_images_in_message(&self, content: &mut [ContentBlock]) {
@@ -71,11 +86,6 @@ impl Screenshots {
     fn kept(&self) -> MutexGuard<'_, HashMap<[u8; 32], Screenshot>> {
         self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
-}
-
-async fn upload(key: &str, bytes: &[u8]) -> laravel::Result<()> {
-    let disk = storage::disk(DISK)?;
-    task::timeout(10.seconds(), disk.put(key, bytes)).await?
 }
 
 fn digest(bytes: &[u8]) -> [u8; 32] {

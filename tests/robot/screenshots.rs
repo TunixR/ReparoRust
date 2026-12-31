@@ -205,7 +205,7 @@ fn stored_key(screenshot: &Value) -> String {
         .to_owned()
 }
 
-async fn screenshots_in_messages() -> laravel::Result<Vec<Value>> {
+pub async fn screenshots_in_messages() -> laravel::Result<Vec<Value>> {
     let images = db::query!(
         "SELECT jsonb_agg(image -> 'screenshot' ORDER BY position) \
          FROM messages, jsonb_path_query(content, 'strict $.**.image') AS image"
