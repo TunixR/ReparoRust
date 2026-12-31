@@ -71,6 +71,7 @@ async fn an_accepted_run_is_recorded_as_its_robot_handed_it_over(
             "recovery_actions": support::payload()["recovery_actions"],
             "recovery_task": "Press Pay in its new menu",
             "claimed_success": false,
+            "ended_by_robot": null,
             "run_outcome": "unknown"
         })
     );

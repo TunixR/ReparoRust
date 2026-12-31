@@ -10,6 +10,7 @@ mod models;
 mod own_tools;
 mod provider;
 mod refusals;
+mod robot_gone;
 mod robot_keys;
 mod support;
 mod tools;

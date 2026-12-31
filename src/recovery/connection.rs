@@ -1,13 +1,12 @@
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use laravel::context::Context;
 use laravel::routing::Router;
 use laravel::task;
 
-use super::answer::Answer;
 use super::ending;
 use super::hand_over::{self, Refusal};
-use super::robot;
+use super::socket::RobotSocket;
 use crate::auth::robot_keys::Robot;
 use crate::models::{Graph, Recovery, RobotKey};
 
@@ -20,9 +19,11 @@ async fn connect(Robot(robot_key): Robot, upgrade: WebSocketUpgrade) -> Response
     upgrade.on_upgrade(move |socket| context.scope(serve(socket, robot_key)))
 }
 
-async fn serve(mut socket: WebSocket, robot_key: RobotKey) {
-    let Some(first) = robot::next_frame(&mut socket).await else {
-        return;
+async fn serve(socket: WebSocket, robot_key: RobotKey) {
+    let mut socket = RobotSocket::new(socket);
+    let first = match socket.receive().await {
+        Ok(first) => first,
+        Err(gone) => return socket.leave(gone).await,
     };
     let taken = match first {
         Message::Text(text) => hand_over::take(&robot_key, text.as_str()).await,
@@ -36,30 +37,15 @@ async fn serve(mut socket: WebSocket, robot_key: RobotKey) {
                 laravel::report(error);
             }
         }
-        Err(refusal) => end(socket, refusal.into()).await,
+        Err(refusal) => socket.end(refusal.into()).await,
     }
 }
 
-async fn recover(mut socket: WebSocket, recovery: Recovery, graph: Graph) -> laravel::Result<()> {
-    let (robot, requests) = robot::handle();
-    let recovered = ending::reach(&graph, recovery, robot);
-    let answer = robot::serve_while(&mut socket, requests, recovered)
-        .await
-        .unwrap_or_else(|error| Refusal::internal(error).into());
-    end(socket, answer).await;
+async fn recover(mut socket: RobotSocket, recovery: Recovery, graph: Graph) -> laravel::Result<()> {
+    match ending::reach(&graph, recovery, &mut socket).await {
+        Ok(Ok(answer)) => socket.end(answer).await,
+        Ok(Err(gone)) => socket.leave(gone).await,
+        Err(error) => socket.end(Refusal::internal(error).into()).await,
+    }
     Ok(())
-}
-
-async fn end(mut socket: WebSocket, answer: Answer) {
-    if socket
-        .send(Message::text(answer.message.to_string()))
-        .await
-        .is_ok()
-    {
-        let frame = CloseFrame {
-            code: answer.close_code,
-            reason: answer.close_reason.into(),
-        };
-        let _ = socket.send(Message::Close(Some(frame))).await;
-    }
 }
