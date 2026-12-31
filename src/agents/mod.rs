@@ -5,6 +5,6 @@ mod called_agents;
 mod conditions;
 mod deadlines;
 pub mod graph_runner;
+pub mod loaded_graph;
 mod reasoning;
-pub mod recovery_graph;
 mod rules;

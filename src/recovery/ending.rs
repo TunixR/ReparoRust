@@ -10,7 +10,7 @@ use super::live::{Conclusion, LiveRecovery};
 use super::robot;
 use super::socket::{RobotGone, RobotSocket};
 use crate::agents::graph_runner;
-use crate::agents::recovery_graph::RecoveryGraph;
+use crate::agents::loaded_graph::LoadedGraph;
 use crate::models::{GraphRun, Recovery, RunStatus};
 
 const NO_CONTINUATION: &str = "No agent named a Task to continue from";
@@ -18,21 +18,21 @@ const NOT_RECOVERED: &str = "An agent said that the run was not recovered";
 const NO_SUCCESS: &str = "The last agent did not report success";
 
 pub async fn reach(
-    recovery_graph: &RecoveryGraph,
+    loaded_graph: &LoadedGraph,
     mut recovery: Recovery,
     socket: &mut RobotSocket,
 ) -> laravel::Result<Result<Answer, RobotGone>> {
     let mut graph_run = create!(GraphRun {
         recovery_id: recovery.id,
-        graph_id: Some(recovery_graph.graph.id),
+        graph_id: Some(loaded_graph.graph.id),
         status: RunStatus::Running,
-        configuration: recovery_graph.configuration()?,
+        configuration: loaded_graph.configuration()?,
         started_at: laravel::now(),
     })
     .await?;
     let (robot, requests) = robot::handle();
     let live = Arc::new(LiveRecovery::new(&recovery, robot));
-    let running = graph_runner::run(recovery_graph, &mut graph_run, &recovery, &live);
+    let running = graph_runner::run(loaded_graph, &mut graph_run, &recovery, &live);
     let ran = robot::serve_while(socket, requests, running).await;
     let (status, failure_reason, ending) = match ran {
         Ok(ran) => {

@@ -7,7 +7,7 @@ use laravel::task;
 use super::ending;
 use super::hand_over::{self, Refusal};
 use super::socket::RobotSocket;
-use crate::agents::recovery_graph::RecoveryGraph;
+use crate::agents::loaded_graph::LoadedGraph;
 use crate::auth::robot_keys::Robot;
 use crate::models::{Recovery, RobotKey};
 
@@ -45,7 +45,7 @@ async fn serve(socket: WebSocket, robot_key: RobotKey) {
 async fn recover(
     mut socket: RobotSocket,
     recovery: Recovery,
-    graph: RecoveryGraph,
+    graph: LoadedGraph,
 ) -> laravel::Result<()> {
     match ending::reach(&graph, recovery, &mut socket).await {
         Ok(Ok(answer)) => socket.end(answer).await,

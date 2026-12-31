@@ -8,12 +8,12 @@ use crate::models::{Agent, Graph, Tool};
 
 pub type CalledAgents = BTreeMap<Uuid, Arc<Agent>>;
 
-pub struct RecoveryGraph {
+pub struct LoadedGraph {
     pub graph: Graph,
     pub called_agents: Arc<CalledAgents>,
 }
 
-impl RecoveryGraph {
+impl LoadedGraph {
     pub async fn enabled() -> laravel::Result<Option<Self>> {
         let Some(graph) = Graph::enabled_recovery_graph().await? else {
             return Ok(None);

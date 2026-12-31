@@ -2,7 +2,7 @@ use laravel::model::create;
 use serde_json::Value;
 
 use super::payload::{CONTRACT_VERSION, RecoveryPayload};
-use crate::agents::recovery_graph::RecoveryGraph;
+use crate::agents::loaded_graph::LoadedGraph;
 use crate::gui_agent::action_definitions;
 use crate::models::{Recovery, RobotKey};
 
@@ -20,7 +20,7 @@ impl Refusal {
     }
 }
 
-pub async fn take(robot_key: &RobotKey, frame: &str) -> Result<(Recovery, RecoveryGraph), Refusal> {
+pub async fn take(robot_key: &RobotKey, frame: &str) -> Result<(Recovery, LoadedGraph), Refusal> {
     let data: Value = serde_json::from_str(frame).map_err(|error| {
         Refusal::InvalidPayload(format!("The Recovery payload is not JSON: {error}"))
     })?;
@@ -34,7 +34,7 @@ pub async fn take(robot_key: &RobotKey, frame: &str) -> Result<(Recovery, Recove
         })
     })?;
     action_definitions::check(&payload.recovery_actions).map_err(Refusal::InvalidPayload)?;
-    let graph = RecoveryGraph::enabled()
+    let graph = LoadedGraph::enabled()
         .await
         .map_err(Refusal::internal)?
         .ok_or(Refusal::NoRecoveryGraph)?;

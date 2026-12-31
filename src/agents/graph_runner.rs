@@ -7,24 +7,24 @@ use serde_json::Value;
 use super::agent_runner::{Parent, RunContext};
 use super::bindings::Sources;
 use super::deadlines::{DeadlinePassed, Deadlines};
-use super::recovery_graph::RecoveryGraph;
+use super::loaded_graph::LoadedGraph;
 use super::{agent_runner, conditions};
 use crate::models::{GraphRun, Recovery, RunStatus, Step, StepRun, Transition};
 use crate::recovery::live::LiveRecovery;
 
 pub async fn run(
-    recovery_graph: &RecoveryGraph,
+    loaded_graph: &LoadedGraph,
     graph_run: &mut GraphRun,
     recovery: &Recovery,
     live: &Arc<LiveRecovery>,
 ) -> laravel::Result<Result<Option<Value>, String>> {
-    if let Some((agent, tool)) = recovery_graph.gone_tool() {
+    if let Some((agent, tool)) = loaded_graph.gone_tool() {
         let (agent, tool) = (&agent.name, &tool.name);
         return Err(Error::msg(format!(
             "The agent `{agent}` may call `{tool}`, a tool that Reparo no longer has"
         )));
     }
-    let graph = &recovery_graph.graph;
+    let graph = &loaded_graph.graph;
     let deadlines = Deadlines::start(graph);
     let most_steps = graph
         .max_steps
@@ -38,7 +38,7 @@ pub async fn run(
     let mut sources = Sources::new(recovery)?;
     for position in 0..most_steps {
         live.robot.still_wanted()?;
-        if let Some(agent) = recovery_graph.disabled_agent().await? {
+        if let Some(agent) = loaded_graph.disabled_agent().await? {
             let (agent, step) = (&agent.name, &step.name);
             return Err(Error::msg(format!(
                 "The agent `{agent}` was disabled, so the Recovery stopped before `{step}`"
@@ -59,7 +59,7 @@ pub async fn run(
         .await?;
         let context = RunContext {
             recovery: Arc::clone(live),
-            called_agents: Arc::clone(&recovery_graph.called_agents),
+            called_agents: Arc::clone(&loaded_graph.called_agents),
             deadline: deadlines.start_step()?,
         };
         let ran = run_step(step, step_run, &sources, &context).await;
