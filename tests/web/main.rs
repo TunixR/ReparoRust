@@ -1,4 +1,5 @@
 mod administrators;
+mod models;
 mod pages;
 mod permissions;
 mod remembering;
