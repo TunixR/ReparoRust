@@ -1,2 +1,2 @@
 pub mod clients;
-mod prices;
+pub mod prices;
