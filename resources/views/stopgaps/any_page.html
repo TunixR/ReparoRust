@@ -29,5 +29,8 @@
             <button>Sign out</button>
         </form>
     {% endif %}
+    {% if page.flash %}
+        {{ tree(page.flash) }}
+    {% endif %}
     {{ tree(page.props) }}
 {% endblock %}

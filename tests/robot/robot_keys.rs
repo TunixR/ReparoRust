@@ -3,8 +3,7 @@ use laravel::db;
 use laravel::testing::prelude::*;
 
 use crate::continuation::{Approvals, names_a_task};
-use crate::support;
-use crate::support::HandOver;
+use crate::support::{self, HandOver};
 
 #[laravel::test]
 async fn an_added_robot_key_is_printed_once_and_stored_only_as_a_digest(
@@ -77,18 +76,6 @@ async fn a_robot_with_a_key_reparo_never_issued_is_refused(app: Application) {
     assert_eq!(support::recoveries().await, 0);
 }
 
-#[laravel::test]
-async fn a_robot_with_a_disabled_robot_key_is_refused(app: Application) {
-    let key = support::add_robot_key(&app, "invoices").await;
-    support::disable_robot_keys().await;
-    let backend = support::serve(&app).await;
-
-    let refusal = backend.connect(Some(&key)).await;
-
-    assert!(matches!(refusal, HandOver::Refused(403)));
-    assert_eq!(support::recoveries().await, 0);
-}
-
 async fn add_administrator(app: &Application) -> laravel::Result<User> {
     app.command_args(["administrator:add", "ada"])
         .expects_password("Password", "Correct-Horse")
@@ -97,8 +84,8 @@ async fn add_administrator(app: &Application) -> laravel::Result<User> {
     User::query().first_or_fail().await
 }
 
-async fn robot_key_page() -> laravel::Result<String> {
-    let id = db::query!("SELECT id::text FROM robot_keys")
+async fn address(name: &str) -> laravel::Result<String> {
+    let id = db::query!("SELECT id::text FROM robot_keys WHERE name = {name}")
         .scalar::<String>()
         .await?
         .expect("a Robot key");
@@ -111,36 +98,41 @@ async fn disabling_and_enabling_a_robot_key_take_effect_at_the_next_connection(
 ) -> laravel::Result<()> {
     let administrator = add_administrator(&app).await?;
     let key = support::add_robot_key(&app, "invoices").await;
-    let page = robot_key_page().await?;
+    let address = address("invoices").await?;
     let backend = support::serve(&app).await;
 
-    app.post(format!("{page}/disable"))
+    app.post(format!("{address}/disable"))
         .acting_as(&administrator)
         .await;
     let while_disabled = backend.connect(Some(&key)).await;
-    app.post(format!("{page}/enable"))
+    assert!(matches!(while_disabled, HandOver::Refused(403)));
+    assert_eq!(support::recoveries().await, 0);
+
+    app.post(format!("{address}/enable"))
         .acting_as(&administrator)
         .await;
     let once_enabled = backend.connect(Some(&key)).await;
-
-    assert!(matches!(while_disabled, HandOver::Refused(403)));
     assert!(matches!(once_enabled, HandOver::Opened(_)));
     Ok(())
 }
 
 #[laravel::test]
-async fn a_robot_key_a_run_was_handed_over_with_is_kept(app: Application) -> laravel::Result<()> {
+async fn only_a_robot_key_no_run_was_handed_over_with_is_deleted(
+    app: Application,
+) -> laravel::Result<()> {
     let administrator = add_administrator(&app).await?;
     let approvals = Approvals::set_up(&app).await;
     approvals.recover(&names_a_task()).await;
+    support::add_robot_key(&app, "orders").await;
 
-    let refusal = app
-        .delete(robot_key_page().await?)
+    app.delete(address("orders").await?)
+        .acting_as(&administrator)
+        .await
+        .assert_redirect_to("/robot-keys");
+    app.delete(address("invoices").await?)
         .from("/robot-keys")
         .acting_as(&administrator)
-        .await;
-
-    refusal
+        .await
         .assert_redirect_back_with_errors(&["robot_key"])
         .assert_invalid_messages(&[(
             "robot_key",
@@ -148,5 +140,7 @@ async fn a_robot_key_a_run_was_handed_over_with_is_kept(app: Application) -> lar
         )]);
     assert_eq!(support::recoveries().await, 1);
     app.assert_database_count("robot_keys", 1).await;
+    app.assert_database_has("robot_keys", json!({ "name": "invoices", "enabled": true }))
+        .await;
     Ok(())
 }

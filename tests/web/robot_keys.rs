@@ -25,8 +25,8 @@ async fn list(app: &Application, browser: &TestResponse) -> TestResponse {
 }
 
 fn newest(page: &TestResponse) -> String {
-    let id = page.assert_inertia().prop("robot_keys.0.id").cloned();
-    id.as_ref()
+    page.assert_inertia()
+        .prop("robot_keys.0.id")
         .and_then(|id| id.as_str())
         .expect("a Robot key's id")
         .to_owned()
@@ -47,6 +47,7 @@ async fn an_issued_robot_key_is_shown_in_full_only_in_the_answer(
         .expect("the Robot key in full")
         .to_owned();
     assert!(robot_key.starts_with("rpk_"));
+    issued.assert_see_text_in_order(&[robot_key.as_str(), "invoices"]);
     for browser in [&administrator, &user] {
         list(&app, browser)
             .await
