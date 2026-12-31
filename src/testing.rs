@@ -6,6 +6,7 @@ use strands::models::Model;
 
 use crate::models::LanguageModel;
 use crate::providers::clients::{CallsPerReply, ModelClients};
+pub use crate::recovery::robot::handle as robot_handle;
 pub use crate::tools::in_laravel::InLaravel;
 
 pub fn create() -> Application {

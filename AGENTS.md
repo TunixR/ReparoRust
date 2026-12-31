@@ -59,6 +59,10 @@ One crate, whose library is called `app`. `CONTRIBUTING.md` gives each area its 
   `~/.cargo/registry/src/*/laravel-rust-0.5.0/docs/`.
 - **Every test runs on Postgres**, in a transaction that is rolled back, on a copy of the database
   that Laravel migrates. `docker/compose.dev.yaml` pins the Postgres version, for CI too.
+  `tests/robot/server.rs` is the exception: it runs the real binary, to stop and kill it, so each of
+  its tests commits to a database of its own.
+- **One server per database.** `serve` marks every run left running as failed before it listens, so a
+  second server on the same database would fail the first one's Recoveries.
 - **Start tasks with `laravel::task`.** Clippy refuses `tokio::spawn`, whose task has no Laravel
   context. `unsafe` is forbidden.
 

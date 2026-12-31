@@ -9,7 +9,7 @@ use crate::gui_agent::action_definitions::RecoveryActionDefinition;
 
 pub const CONTRACT_VERSION: u64 = 4;
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryPayload {
     #[serde(rename = "contract_version")]
@@ -71,7 +71,7 @@ event! {
 }
 
 event! {
-    #[derive(Debug, Deserialize, Serialize, JsonSchema)]
+    #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
     pub struct ErroredAct {
         pub error_code: String,
         pub error_description: String,

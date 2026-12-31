@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use app::testing::InLaravel;
+use app::testing::{InLaravel, robot_handle};
 use laravel::testing::prelude::*;
 use serde_json::json;
 use strands::testing::{MockModel, MockTurn};
@@ -22,7 +22,7 @@ async fn a_tool_writes_rows_in_laravels_context(_app: Application) -> laravel::R
     ]);
     let mut agent = strands::Agent::builder()
         .model(model)
-        .tools([InLaravel::new(Arc::new(tool))])
+        .tools([InLaravel::new(Arc::new(tool), robot_handle().0)])
         .printer(false)
         .build()?;
 

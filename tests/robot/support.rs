@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub struct Backend {
-    address: SocketAddr,
+    pub address: SocketAddr,
 }
 
 pub async fn serve(app: &Application) -> Backend {
@@ -51,6 +51,18 @@ pub async fn until_requested(model: &MockModel, times: usize) {
     .await;
 }
 
+pub fn assert_told_it_failed(ending: &Ending) {
+    assert_eq!(
+        ending.message,
+        json!({
+            "type": "error",
+            "code": "INTERNAL_ERROR",
+            "content": "Reparo failed to recover the run"
+        })
+    );
+    assert_eq!(ending.close_code, 1011);
+}
+
 pub async fn pass(time: Duration) {
     tokio::time::pause();
     tokio::time::advance(time).await;
@@ -68,6 +80,10 @@ pub enum HandOver {
 }
 
 impl Backend {
+    pub fn at(address: SocketAddr) -> Self {
+        Self { address }
+    }
+
     pub async fn connect(&self, robot_key: Option<&str>) -> HandOver {
         let mut request = format!("ws://{}/recovery/robot_exception/ws", self.address)
             .into_client_request()
@@ -399,6 +415,15 @@ pub fn failure_report() -> Value {
 
 pub fn report(outputs: Value) -> MockTurn {
     call("strands_structured_output", "report-1", outputs)
+}
+
+pub async fn statements(sql: String) {
+    laravel::db::default_connection()
+        .expect("a connection")
+        .query(laravel::db::AssertSqlSafe(sql))
+        .unprepared()
+        .await
+        .expect("the statements run");
 }
 
 pub async fn recoveries() -> i64 {

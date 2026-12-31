@@ -58,6 +58,11 @@ impl From<Refusal> for Answer {
                 "No Recovery graph is enabled, so Reparo can't recover the run".into(),
                 INTERNAL_ERROR,
             ),
+            Refusal::ServerShutdown => (
+                "INTERNAL_ERROR",
+                "Reparo is shutting down, so it can't recover the run".into(),
+                INTERNAL_ERROR,
+            ),
             Refusal::Internal => (
                 "INTERNAL_ERROR",
                 "Reparo failed to recover the run".into(),
