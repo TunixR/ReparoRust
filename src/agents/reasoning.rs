@@ -79,6 +79,7 @@ impl Behaviour for Reasoning<'_> {
         let reporting = InvokeOptions::builder()
             .invocation_state(state)
             .structured_output_schema_json(outputs.clone())
+            .cancel_signal(self.recovery.robot.cancel_signal())
             .build();
         let report = conversation.invoke_with(REPORT_PROMPT, reporting).await?;
         Ok(report.structured_output_value().cloned())

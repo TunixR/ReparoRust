@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use laravel::db;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
@@ -356,40 +354,6 @@ async fn a_first_observation_that_shows_nothing_fails_the_recovery(app: Applicat
 }
 
 #[laravel::test]
-async fn a_robot_lost_during_an_action_fails_the_run_and_leaves_the_action_unknown(
-    app: Application,
-) -> laravel::Result<()> {
-    let ui = Ui::set_up(&app).await;
-    let model = MockModel::from_turns([click("a", 500, 500)]);
-    let mut robot = ui.hand_over(&model).await;
-
-    robot.show(None, screenshot()).await;
-    robot.receive().await;
-    drop(robot);
-
-    let ended = async {
-        loop {
-            let failure =
-                db::query!("SELECT failure_reason FROM graph_runs WHERE status = 'failed'")
-                    .scalar::<String>()
-                    .await?;
-            if failure.is_some() {
-                return Ok::<_, laravel::Error>(failure);
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    let failure = laravel::task::timeout(Duration::from_secs(10), ended).await;
-    assert_eq!(
-        failure.expect("the run ends")?.as_deref(),
-        Some("The connection to the Robot was lost")
-    );
-    assert_eq!(actions_on_record().await?[0]["worked"], json!(null));
-    assert_eq!(model.requests().len(), 1);
-    Ok(())
-}
-
-#[laravel::test]
 async fn only_an_agent_that_acts_asks_its_model_for_one_call_per_reply(
     app: Application,
 ) -> laravel::Result<()> {
@@ -418,7 +382,7 @@ async fn only_an_agent_that_acts_asks_its_model_for_one_call_per_reply(
     Ok(())
 }
 
-async fn actions_on_record() -> laravel::Result<Value> {
+pub async fn actions_on_record() -> laravel::Result<Value> {
     let actions = db::query!(
         "SELECT jsonb_agg(jsonb_build_object( \
              'name', name, 'worked', worked, 'observation_text', observation_text, \

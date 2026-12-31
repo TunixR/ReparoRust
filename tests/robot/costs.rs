@@ -8,8 +8,10 @@ use serde_json::{Value, json};
 use strands::ModelError;
 use strands::models::streaming::Usage;
 use strands::testing::{MockModel, MockTurn};
+use tokio_tungstenite::tungstenite::Message;
 
-use crate::support::{self, Backend};
+use crate::robot_gone::on_record;
+use crate::support::{self, Backend, Robot};
 
 const PUBLISHED: &str = "https://openrouter.ai/api/v1/model/qwen/qwen3.5-35b-a3b";
 
@@ -88,6 +90,85 @@ async fn an_agent_stopped_at_its_deadline_keeps_what_it_cost_until_then(
 
     assert_eq!(
         costs,
+        json!([mostly_cached(Some(["3", "3", "15", "0.06"]))])
+    );
+    Ok(())
+}
+
+#[laravel::test]
+async fn an_agent_stopped_by_an_abort_keeps_what_it_cost_until_then(
+    app: Application,
+) -> laravel::Result<()> {
+    let (mut robot, _) = robot_while_the_report_is_written(&app).await?;
+
+    robot
+        .abort(json!({"error_code": "EnvironmentFailure"}))
+        .await;
+
+    assert_eq!(robot.closed().await, Some(1000));
+    assert_cut_short_with_its_cost(json!(["backend", "model", "backend"])).await
+}
+
+#[laravel::test]
+async fn an_agent_that_an_abort_cant_stop_in_time_keeps_what_it_cost_until_then(
+    app: Application,
+) -> laravel::Result<()> {
+    let (mut robot, report_takes) = robot_while_the_report_is_written(&app).await?;
+    let moment = Duration::from_millis(50);
+    make_the_next_message_slow_to_write().await?;
+
+    support::pass(report_takes).await;
+    laravel::task::sleep(moment).await;
+    robot
+        .abort(json!({"error_code": "EnvironmentFailure"}))
+        .await;
+    laravel::task::sleep(moment).await;
+    support::pass(Duration::from_secs(5)).await;
+
+    assert_eq!(robot.closed().await, Some(1000));
+    let senders = json!(["backend", "model", "backend", "model"]);
+    assert_cut_short_with_its_cost(senders).await
+}
+
+async fn make_the_next_message_slow_to_write() -> laravel::Result<()> {
+    db::query!(
+        "CREATE FUNCTION pg_temp.write_slowly() RETURNS trigger LANGUAGE plpgsql \
+         AS 'BEGIN PERFORM pg_sleep(0.5); RETURN NEW; END'"
+    )
+    .statement()
+    .await?;
+    db::query!(
+        "CREATE TRIGGER write_slowly BEFORE INSERT ON messages \
+         FOR EACH ROW EXECUTE FUNCTION pg_temp.write_slowly()"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
+async fn robot_while_the_report_is_written(
+    app: &Application,
+) -> laravel::Result<(Robot, Duration)> {
+    let takes = Duration::from_secs(30);
+    let report = support::report(json!({"failure": "Pay moved"})).with_delay(takes);
+    let model = MockModel::from_turns([mostly_cached_reply(), report]);
+    let key = make_reporting_graph(app).await?;
+    use_model(app, model.clone());
+    let mut robot = support::serve(app).await.open(&key).await;
+    robot
+        .send(Message::text(support::payload().to_string()))
+        .await;
+    support::until_requested(&model, 2).await;
+    Ok((robot, takes))
+}
+
+async fn assert_cut_short_with_its_cost(senders: Value) -> laravel::Result<()> {
+    let record = on_record().await?;
+    assert_eq!(record["ended"], true, "{record}");
+    assert_eq!(record["ended_by_robot"], "EnvironmentFailure");
+    assert_eq!(record["senders"], senders);
+    assert_eq!(
+        costs().await?,
         json!([mostly_cached(Some(["3", "3", "15", "0.06"]))])
     );
     Ok(())

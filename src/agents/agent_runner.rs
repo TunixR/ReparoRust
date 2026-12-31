@@ -73,7 +73,10 @@ async fn answer(
         Err(error) => return (Err(error), Usage::default()),
     };
     let conversing = converse(&mut conversation, behaviour.as_ref(), agent_run, recovery);
-    let answered = deadlines.within(conversing).await;
+    let answered = recovery
+        .robot
+        .until_cancelled(deadlines.within(conversing))
+        .await;
     (answered, conversation.metrics().accumulated_usage)
 }
 
@@ -92,8 +95,10 @@ async fn converse(
     state.insert(Arc::clone(recovery));
     let working = InvokeOptions::builder()
         .invocation_state(state.clone())
+        .cancel_signal(recovery.robot.cancel_signal())
         .build();
     conversation.invoke_with(first, working).await?;
+    recovery.robot.still_wanted()?;
     behaviour.report(conversation, state).await
 }
 
