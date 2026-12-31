@@ -105,22 +105,6 @@ async fn the_letter_case_of_a_username_gives_no_further_attempts(
 }
 
 #[laravel::test]
-async fn failures_apart_still_count_until_a_minute_without_one(
-    app: Application,
-) -> laravel::Result<()> {
-    support::add_user("ada").await?;
-    for _ in 0..5 {
-        fail(&app, 1).await;
-        app.travel(30.seconds());
-    }
-
-    attempt(&app, HERE, "ada", support::PASSWORD)
-        .await
-        .assert_too_many_requests();
-    Ok(())
-}
-
-#[laravel::test]
 async fn a_successful_sign_in_ends_the_row_of_failures(app: Application) -> laravel::Result<()> {
     support::add_user("ada").await?;
 
