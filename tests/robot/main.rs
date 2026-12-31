@@ -12,6 +12,7 @@ mod provider;
 mod refusals;
 mod robot_gone;
 mod robot_keys;
+mod run_outcomes;
 mod support;
 mod tools;
 mod traces;
