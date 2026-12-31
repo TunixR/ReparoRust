@@ -156,6 +156,13 @@ pub async fn add_robot_key(app: &Application, name: &str) -> String {
     added.output().trim().to_owned()
 }
 
+pub async fn disable_robot_keys() {
+    laravel::db::query!("UPDATE robot_keys SET enabled = false")
+        .statement()
+        .await
+        .expect("the Robot keys are disabled");
+}
+
 pub fn payload() -> Value {
     json!({
         "contract_version": 4,
