@@ -1,4 +1,5 @@
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use laravel::testing::prelude::*;
@@ -33,6 +34,27 @@ pub async fn listen(router: axum::Router) -> SocketAddr {
         .expect("the server runs");
     });
     address
+}
+
+pub async fn soon<T>(awaited: impl Future<Output = T>) -> T {
+    laravel::task::timeout(Duration::from_secs(20), awaited)
+        .await
+        .expect("the backend is not that slow")
+}
+
+pub async fn until_requested(model: &MockModel, times: usize) {
+    soon(async {
+        while model.requests().len() < times {
+            laravel::task::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+}
+
+pub async fn pass(time: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
 }
 
 pub async fn hand_over(app: &Application, robot_key: &str, payload: &Value) -> Ending {
@@ -89,8 +111,25 @@ impl Robot {
         self.ending().await
     }
 
+    async fn next(&mut self) -> Option<Result<Message, Error>> {
+        loop {
+            match soon(self.socket.next()).await {
+                Some(Ok(Message::Ping(_))) => {}
+                frame => return frame,
+            }
+        }
+    }
+
+    pub async fn answer_ping(&mut self) {
+        match soon(self.socket.next()).await {
+            Some(Ok(Message::Ping(_))) => {}
+            other => panic!("expected a Ping, got {other:?}"),
+        }
+        self.socket.flush().await.expect("the Pong is sent");
+    }
+
     pub async fn receive(&mut self) -> Value {
-        match self.socket.next().await {
+        match self.next().await {
             Some(Ok(Message::Text(text))) => {
                 serde_json::from_str(text.as_str()).expect("the backend sends JSON")
             }
@@ -129,21 +168,29 @@ impl Robot {
 
     pub async fn pong(&mut self) {
         self.send(Message::Ping("read so far".into())).await;
-        match self.socket.next().await {
+        match soon(self.socket.next()).await {
             Some(Ok(Message::Pong(_))) => {}
             other => panic!("expected a Pong, got {other:?}"),
         }
     }
 
+    pub async fn abort(&mut self, mut abort: Value) {
+        abort["type"] = json!("abort");
+        self.send(Message::text(abort.to_string())).await;
+    }
+
+    pub async fn closed(mut self) -> Option<u16> {
+        match self.next().await {
+            Some(Ok(Message::Close(Some(frame)))) => Some(u16::from(frame.code)),
+            Some(Err(_)) | None => None,
+            other => panic!("expected the end of the connection, got {other:?}"),
+        }
+    }
+
     pub async fn ending(mut self) -> Ending {
-        let message = self.receive().await;
-        let close_code = match self.socket.next().await {
-            Some(Ok(Message::Close(Some(frame)))) => u16::from(frame.code),
-            other => panic!("expected a close frame, got {other:?}"),
-        };
         Ending {
-            message,
-            close_code,
+            message: self.receive().await,
+            close_code: self.closed().await.expect("a close frame"),
         }
     }
 }
@@ -154,6 +201,13 @@ pub async fn add_robot_key(app: &Application, name: &str) -> String {
         .await;
     added.assert_successful();
     added.output().trim().to_owned()
+}
+
+pub async fn disable_robot_keys() {
+    laravel::db::query!("UPDATE robot_keys SET enabled = false")
+        .statement()
+        .await
+        .expect("the Robot keys are disabled");
 }
 
 pub fn payload() -> Value {

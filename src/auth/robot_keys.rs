@@ -1,7 +1,6 @@
 use axum::extract::FromRequestParts;
-use axum::http::StatusCode;
 use axum::http::request::Parts;
-use axum::response::{IntoResponse, Response};
+use laravel::OrAbort;
 use laravel::model::create;
 use sha2::{Digest, Sha256};
 
@@ -38,27 +37,36 @@ fn digest(plaintext: &str) -> String {
     hex::encode(Sha256::digest(plaintext.as_bytes()))
 }
 
+async fn known(parts: &Parts, status_without_key: u16) -> laravel::Result<RobotKey> {
+    let presented = parts
+        .headers
+        .get("x-robot-key")
+        .and_then(|value| value.to_str().ok())
+        .filter(|key| !key.is_empty())
+        .or_abort(status_without_key)?;
+    RobotKey::first_where(RobotKey::digest.eq(digest(presented)))
+        .await?
+        .or_abort(403)
+}
+
 pub struct Robot(pub RobotKey);
 
 impl<S: Send + Sync> FromRequestParts<S> for Robot {
-    type Rejection = Response;
+    type Rejection = laravel::Error;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let presented = parts
-            .headers
-            .get("x-robot-key")
-            .and_then(|value| value.to_str().ok())
-            .ok_or_else(|| StatusCode::FORBIDDEN.into_response())?;
-        let found = RobotKey::first_where(
-            RobotKey::digest.eq(digest(presented)) & RobotKey::enabled.eq(true),
-        )
-        .await
-        .map_err(|error| {
-            laravel::report(error);
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        })?;
-        found
-            .map(Robot)
-            .ok_or_else(|| StatusCode::FORBIDDEN.into_response())
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Self> {
+        let robot_key = known(parts, 403).await?;
+        laravel::abort_unless(robot_key.enabled, 403)?;
+        Ok(Self(robot_key))
+    }
+}
+
+pub struct RobotEvenIfDisabled(pub RobotKey);
+
+impl<S: Send + Sync> FromRequestParts<S> for RobotEvenIfDisabled {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> laravel::Result<Self> {
+        known(parts, 401).await.map(Self)
     }
 }

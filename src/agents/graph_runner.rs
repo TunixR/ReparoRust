@@ -34,6 +34,7 @@ pub async fn run(
     let mut condition: Option<&Value> = None;
     let mut sources = Sources::new(recovery)?;
     for position in 0..most_steps {
+        live.robot.still_wanted()?;
         if let Some(agent) = graph.disabled_agent().await? {
             let (agent, step) = (&agent.name, &step.name);
             return Err(Error::msg(format!(

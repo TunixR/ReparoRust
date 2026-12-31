@@ -41,6 +41,7 @@ pub struct Recovery {
     pub recovery_actions: Json<Vec<RecoveryActionDefinition>>,
     pub recovery_task: Option<String>,
     pub claimed_success: Option<bool>,
+    pub ended_by_robot: Option<String>,
     #[default]
     pub run_outcome: RunOutcome,
     pub created_at: Option<Timestamp>,

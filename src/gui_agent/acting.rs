@@ -10,6 +10,7 @@ use strands::hooks::{AfterInvocationEvent, AfterToolsEvent, BeforeToolsEvent, Ho
 use strands::tools::{FunctionTool, FunctionToolBuilder, Tool, ToolError};
 use strands::types::{ContentBlock, ToolResultContent};
 use strands::{BoxError, InvocationState};
+use tokio::select;
 
 use super::action_definitions::RecoveryActionDefinition;
 use super::grounding::Grounding;
@@ -154,7 +155,11 @@ impl Acting {
         let seconds = inputs["seconds"]
             .as_f64()
             .expect("checked seconds are a number");
-        task::sleep(Duration::from_secs_f64(seconds)).await;
+        let cancel = self.0.recovery.robot.cancel_signal();
+        select! {
+            () = task::sleep(Duration::from_secs_f64(seconds)) => {}
+            () = cancel.cancelled() => {}
+        }
         self.look_after(own_tools::WAIT).await
     }
 
@@ -307,7 +312,7 @@ impl From<RequestError> for TurnError {
     fn from(error: RequestError) -> Self {
         match error {
             RequestError::WrongAnswer(_) => Self::NotPerformed(error.to_string()),
-            RequestError::RobotLost => Self::EndsTheRun(error.into()),
+            RequestError::Unanswered => Self::EndsTheRun(error.into()),
         }
     }
 }
@@ -344,7 +349,7 @@ impl<'a> Hook<AfterToolsEvent<'a>> for Acting {
 impl<'a> Hook<AfterInvocationEvent<'a>> for Acting {
     async fn handle(&self, event: &mut AfterInvocationEvent<'a>) -> Result<(), BoxError> {
         let mut progress = self.progress();
-        if progress.is_over() {
+        if progress.is_over() || event.agent().cancel_signal().is_cancelled() {
             return Ok(());
         }
         progress.limits.count_reply(false);

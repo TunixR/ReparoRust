@@ -26,6 +26,7 @@ pub fn configure() -> ApplicationBuilder {
             routing
                 .web(routes::web)
                 .routes(recovery::routes)
+                .routes(routes::run_outcomes::routes)
                 .health("/up");
         })
 }

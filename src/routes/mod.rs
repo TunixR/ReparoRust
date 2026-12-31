@@ -2,6 +2,7 @@ use laravel::auth::Authenticate;
 use laravel::prelude::*;
 
 mod home;
+pub mod run_outcomes;
 mod sessions;
 
 pub fn web(route: &mut Router) {

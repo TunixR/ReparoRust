@@ -76,16 +76,13 @@ async fn a_robot_with_a_key_reparo_never_issued_is_refused(app: Application) {
 }
 
 #[laravel::test]
-async fn a_robot_with_a_disabled_robot_key_is_refused(app: Application) -> laravel::Result<()> {
+async fn a_robot_with_a_disabled_robot_key_is_refused(app: Application) {
     let key = support::add_robot_key(&app, "invoices").await;
-    db::query!("UPDATE robot_keys SET enabled = false")
-        .statement()
-        .await?;
+    support::disable_robot_keys().await;
     let backend = support::serve(&app).await;
 
     let refusal = backend.connect(Some(&key)).await;
 
     assert!(matches!(refusal, HandOver::Refused(403)));
     assert_eq!(support::recoveries().await, 0);
-    Ok(())
 }
