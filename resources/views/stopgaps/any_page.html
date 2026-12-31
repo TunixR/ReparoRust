@@ -1,0 +1,33 @@
+{% extends "stopgaps.layout" %}
+
+{% macro tree(value) %}
+    {% if value is mapping %}
+        <dl>
+            {% for key, inner in value|items %}
+                <dt>{{ key }}</dt>
+                <dd>{{ tree(inner) }}</dd>
+            {% endfor %}
+        </dl>
+    {% elif value is sequence %}
+        <ol>
+            {% for inner in value %}
+                <li>{{ tree(inner) }}</li>
+            {% endfor %}
+        </ol>
+    {% elif value is none %}
+        none
+    {% else %}
+        {{ value }}
+    {% endif %}
+{% endmacro %}
+
+{% block content %}
+    <h1>{{ page.component }}</h1>
+    {% if page.props.user %}
+        <form method="POST" action="/sign-out">
+            {{ csrf_field() }}
+            <button>Sign out</button>
+        </form>
+    {% endif %}
+    {{ tree(page.props) }}
+{% endblock %}

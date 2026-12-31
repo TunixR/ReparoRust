@@ -4,7 +4,9 @@ use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 use strands::models::Model;
 
+pub use crate::auth::roles::{Permission, PermissionPolicy};
 use crate::models::LanguageModel;
+pub use crate::models::User;
 use crate::providers::clients::{CallsPerReply, ModelClients};
 pub use crate::tools::in_laravel::InLaravel;
 
