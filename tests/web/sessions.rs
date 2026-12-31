@@ -20,6 +20,7 @@ async fn an_added_administrator_signs_in_and_stays_signed_in(app: Application) {
 #[laravel::test]
 async fn every_page_outside_a_session_is_refused(app: Application) {
     support::assert_sent_to_sign_in(&app.get("/").await);
+    support::assert_sent_to_sign_in(&app.get("/robot-keys").await);
     support::assert_sent_to_sign_in(&app.get("/no-such-page").await);
     app.get("/")
         .header("accept", "application/json")
