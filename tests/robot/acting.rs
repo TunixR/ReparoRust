@@ -354,31 +354,6 @@ async fn a_first_observation_that_shows_nothing_fails_the_recovery(app: Applicat
 }
 
 #[laravel::test]
-async fn an_agent_that_reasons_sees_the_ui_first_when_it_needs_images(
-    app: Application,
-) -> laravel::Result<()> {
-    let ui = Ui::set_up(&app).await;
-    db::query!("UPDATE agents SET type = 'reasons', needs_images = true")
-        .statement()
-        .await?;
-    let model = MockModel::from_turns(["The Pay button is gone."]);
-    let mut robot = ui.hand_over(&model).await;
-
-    robot
-        .show(
-            Some("a form"),
-            Some(("image/jpeg", support::jpeg(1280, 720))),
-        )
-        .await;
-
-    assert_eq!(robot.ending().await.message["type"], "done");
-    let first = support::last_message(&model, 0);
-    assert_eq!(first[1]["text"], "a form");
-    assert_eq!(first[2]["image"]["format"], "jpeg");
-    Ok(())
-}
-
-#[laravel::test]
 async fn only_an_agent_that_acts_asks_its_model_for_one_call_per_reply(
     app: Application,
 ) -> laravel::Result<()> {

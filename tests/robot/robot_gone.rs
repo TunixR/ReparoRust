@@ -1,3 +1,5 @@
+use std::net::TcpListener;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use laravel::db;
@@ -8,6 +10,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::acting::actions_on_record;
 use crate::provider::Provider;
+use crate::screenshots::screenshots_in_messages;
 use crate::support;
 use crate::ui::{Ui, click, screenshot};
 
@@ -176,6 +179,59 @@ async fn an_abort_ends_an_agents_wait_at_once(app: Application) -> laravel::Resu
         on_record().await?["ended_by_robot"],
         "The Robot gave no reason"
     );
+    Ok(())
+}
+
+static SILENT_STORAGE: LazyLock<TcpListener> =
+    LazyLock::new(|| TcpListener::bind("127.0.0.1:0").expect("a free port"));
+
+fn app_with_silent_storage() -> Application {
+    let address = SILENT_STORAGE.local_addr().expect("an address");
+    app::testing::configure()
+        .with_envs([
+            ("AWS_ENDPOINT", format!("http://{address}").as_str()),
+            ("AWS_USE_PATH_STYLE_ENDPOINT", "true"),
+            ("AWS_BUCKET", "reparo"),
+            ("AWS_ACCESS_KEY_ID", "reparo"),
+            ("AWS_SECRET_ACCESS_KEY", "reparo"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = app_with_silent_storage)]
+async fn an_abort_ends_an_upload_at_once_and_its_screenshot_is_marked_missing(
+    app: Application,
+) -> laravel::Result<()> {
+    let key = support::add_robot_key(&app, "invoices").await;
+    support::make_acting_graph("Repair the UI.").await;
+    let backend = support::serve(&app).await;
+    let model = MockModel::from_turns([support::call("wait", "wait-1", json!({"seconds": 0}))]);
+    app::testing::use_model(&app, model.clone());
+    let mut robot = backend.open(&key).await;
+    robot
+        .send(Message::text(support::payload().to_string()))
+        .await;
+    robot.show(Some("a form"), None).await;
+    robot.show(None, screenshot()).await;
+    let storage = SILENT_STORAGE.try_clone()?;
+    let upload = support::soon(laravel::task::spawn_blocking(move || storage.accept())).await??;
+    robot.pong().await;
+
+    let aborted = Instant::now();
+    robot
+        .abort(json!({"error_code": "EnvironmentFailure"}))
+        .await;
+
+    assert_eq!(robot.closed().await, Some(1000));
+    assert!(aborted.elapsed() < Duration::from_secs(4));
+    drop(upload);
+    let record = on_record().await?;
+    assert_eq!(record["ended_by_robot"], "EnvironmentFailure");
+    assert_eq!(record["statuses"], json!(["failed", "failed"]));
+    assert_eq!(record["ended"], true);
+    assert_eq!(record["senders"], json!(["backend", "model", "backend"]));
+    assert_eq!(screenshots_in_messages().await?, ["missing"]);
+    assert_eq!(model.requests().len(), 1);
     Ok(())
 }
 

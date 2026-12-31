@@ -8,9 +8,10 @@ use laravel::str::Uuid;
 use strands::hooks::{
     AfterToolCallEvent, BeforeToolCallEvent, Hook, MessageAddedEvent, ModelMessageEvent,
 };
-use strands::types::{ContentBlock, Role, ToolResultBlock, ToolResultContent, ToolResultStatus};
+use strands::types::{ContentBlock, Role, ToolResultContent, ToolResultStatus};
 use strands::{Agent, BoxError};
 
+use super::screenshots::Screenshots;
 use crate::models::{Message, Sender, ToolCall};
 use crate::tools::hooks::around_tool_calls;
 
@@ -18,13 +19,15 @@ use crate::tools::hooks::around_tool_calls;
 pub struct RecordMessages {
     agent_run_id: Uuid,
     next_position: Arc<AtomicI32>,
+    screenshots: Arc<Screenshots>,
 }
 
 impl RecordMessages {
-    pub fn new(agent_run_id: Uuid) -> Self {
+    pub fn new(agent_run_id: Uuid, screenshots: &Arc<Screenshots>) -> Self {
         Self {
             agent_run_id,
             next_position: Arc::default(),
+            screenshots: Arc::clone(screenshots),
         }
     }
 
@@ -33,7 +36,8 @@ impl RecordMessages {
         agent.add_hook_impl::<ModelMessageEvent<'_>>(self);
     }
 
-    async fn record(&self, sender: Sender, content: &[ContentBlock]) -> Result<(), BoxError> {
+    async fn record(&self, sender: Sender, mut content: Vec<ContentBlock>) -> Result<(), BoxError> {
+        self.screenshots.replace_images_in_message(&mut content);
         create!(Message {
             agent_run_id: self.agent_run_id,
             position: self.next_position.fetch_add(1, Ordering::Relaxed),
@@ -51,7 +55,7 @@ impl<'a> Hook<MessageAddedEvent<'a>> for RecordMessages {
     async fn handle(&self, event: &mut MessageAddedEvent<'a>) -> Result<(), BoxError> {
         let message = event.message().clone();
         match message.role {
-            Role::User => self.record(Sender::Backend, &message.content).await,
+            Role::User => self.record(Sender::Backend, message.content).await,
             _ => Ok(()),
         }
     }
@@ -61,7 +65,7 @@ impl<'a> Hook<MessageAddedEvent<'a>> for RecordMessages {
 impl<'a> Hook<ModelMessageEvent<'a>> for RecordMessages {
     async fn handle(&self, event: &mut ModelMessageEvent<'a>) -> Result<(), BoxError> {
         let content = event.message().content.clone();
-        self.record(Sender::Model, &content).await
+        self.record(Sender::Model, content).await
     }
 }
 
@@ -70,15 +74,21 @@ pub struct RecordToolCalls {
     agent_run_id: Uuid,
     tools: Arc<HashSet<String>>,
     running: Arc<Mutex<HashMap<String, ToolCall>>>,
+    screenshots: Arc<Screenshots>,
     context: Context,
 }
 
 impl RecordToolCalls {
-    pub fn new<'a>(agent_run_id: Uuid, tools: impl IntoIterator<Item = &'a str>) -> Self {
+    pub fn new<'a>(
+        agent_run_id: Uuid,
+        tools: impl IntoIterator<Item = &'a str>,
+        screenshots: &Arc<Screenshots>,
+    ) -> Self {
         Self {
             agent_run_id,
             tools: Arc::new(tools.into_iter().map(str::to_owned).collect()),
             running: Arc::default(),
+            screenshots: Arc::clone(screenshots),
             context: Context::current().expect("an agent runs in Laravel's context"),
         }
     }
@@ -123,7 +133,9 @@ impl Hook<AfterToolCallEvent> for RecordToolCalls {
         let Some(mut call) = started else {
             return Ok(());
         };
-        let output = text_of(event.result())?;
+        let mut content = event.result().content.clone();
+        self.screenshots.replace_images_in_result(&mut content);
+        let output = text_of(&content)?;
         let succeeded = event.result().status == ToolResultStatus::Success;
         let ended = self.context.clone().scope(async {
             update!(call {
@@ -138,8 +150,8 @@ impl Hook<AfterToolCallEvent> for RecordToolCalls {
     }
 }
 
-fn text_of(result: &ToolResultBlock) -> serde_json::Result<String> {
-    let parts = result.content.iter().map(|content| match content {
+fn text_of(content: &[ToolResultContent]) -> serde_json::Result<String> {
+    let parts = content.iter().map(|part| match part {
         ToolResultContent::Text(text) => Ok(text.text.clone()),
         other => serde_json::to_string(other),
     });

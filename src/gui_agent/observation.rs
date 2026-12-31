@@ -15,6 +15,7 @@ pub struct Observation {
 pub struct Image {
     pub size: Size,
     format: ImageFormat,
+    extension: &'static str,
     bytes: Vec<u8>,
 }
 
@@ -38,9 +39,9 @@ impl Observation {
 
 impl Image {
     pub fn read(media_type: MediaType, bytes: Vec<u8>) -> Result<Self, String> {
-        let (format, expected) = match media_type {
-            MediaType::Jpeg => (ImageFormat::Jpeg, imagesize::ImageType::Jpeg),
-            MediaType::Png => (ImageFormat::Png, imagesize::ImageType::Png),
+        let (format, expected, extension) = match media_type {
+            MediaType::Jpeg => (ImageFormat::Jpeg, imagesize::ImageType::Jpeg, "jpg"),
+            MediaType::Png => (ImageFormat::Png, imagesize::ImageType::Png, "png"),
         };
         let found = imagesize::image_type(&bytes).map_err(|error| error.to_string())?;
         if found != expected {
@@ -57,7 +58,16 @@ impl Image {
         Ok(Self {
             size,
             format,
+            extension,
             bytes,
         })
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    pub fn extension(&self) -> &'static str {
+        self.extension
     }
 }

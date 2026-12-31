@@ -25,6 +25,7 @@ use crate::recovery::live::LiveRecovery;
 use crate::recovery::robot::RequestError;
 use crate::tools::hooks::CheckToolInputs;
 use crate::traces::recorder::RecordToolCalls;
+use crate::traces::screenshots::Screenshot;
 
 const COORDINATES: &str = "{{coordinates}}";
 
@@ -56,6 +57,7 @@ struct Progress {
 struct Seen {
     text: Option<String>,
     grounding: Option<Grounding>,
+    screenshot: Option<Screenshot>,
 }
 
 enum TurnError {
@@ -178,6 +180,7 @@ impl Acting {
             model_inputs,
             robot_inputs: robot_inputs.clone(),
             observation_text: seen.text,
+            screenshot: seen.screenshot,
             started_at: laravel::now(),
         })
         .await?;
@@ -227,11 +230,12 @@ impl Acting {
 
     async fn observe(&self) -> Result<Observation, RequestError> {
         self.progress().seen = Seen::default();
-        let observation = self.0.recovery.robot.observe().await?;
-        let size = observation.image.as_ref().map(|image| image.size);
+        let (observation, screenshot) = self.0.recovery.observe().await?;
+        let image = observation.image.as_ref();
         self.progress().seen = Seen {
             text: observation.text.clone(),
-            grounding: size.map(|size| Grounding::new(self.0.space, size)),
+            grounding: image.map(|image| Grounding::new(self.0.space, image.size)),
+            screenshot,
         };
         Ok(observation)
     }
@@ -263,7 +267,12 @@ impl Behaviour for Acting {
     }
 
     fn register_hooks(&self, conversation: &strands::Agent) {
-        RecordToolCalls::new(self.0.agent_run_id, own_tools::NAMES).register(conversation);
+        RecordToolCalls::new(
+            self.0.agent_run_id,
+            own_tools::NAMES,
+            &self.0.recovery.screenshots,
+        )
+        .register(conversation);
         CheckToolInputs::new(own_tools::NAMES).register(conversation);
         KeepNewestImages::new(self.0.max_images).register(conversation);
         conversation.add_hook_impl::<BeforeToolsEvent<'_>>(self.clone());
