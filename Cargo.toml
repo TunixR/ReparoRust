@@ -12,7 +12,7 @@ axum = { version = "0.8", features = ["ws"] }
 futures-util = "0.3"
 hex = "0.4"
 imagesize = { version = "0.15", default-features = false, features = ["jpeg", "png"] }
-jsonschema = { version = "0.67", default-features = false }
+jsonschema = { version = "0.68", default-features = false }
 laravel-rust = { version = "=0.5.0", features = ["database-postgres"] }
 roxmltree = "0.21.3"
 schemars = "1"
